@@ -219,5 +219,43 @@ class TestServer(unittest.TestCase):
                 server.api_pdf({"text": self.text, "block": block})
 
 
+class TestStaticBuild(unittest.TestCase):
+    def test_call(self):
+        # the static build calls the API in-process, without HTTP
+        import json
+        with open(os.path.join(EXAMPLES, "1000041.cif"), encoding="utf-8") as fh:
+            text = fh.read()
+        status, reply = server.call("/api/load", json.dumps({"text": text, "r_max": 10, "dr": 0.01}))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(reply)["structures"][0]["structure"]["formula"], "NaCl")
+        status, reply = server.call("/api/pdf", json.dumps({"text": text, "block": 7}))
+        self.assertEqual(status, 400)
+        self.assertIn("error", json.loads(reply))
+        self.assertEqual(server.call("/api/nope")[0], 404)
+
+    def test_build(self):
+        import tempfile
+        import zipfile
+        from xPDFsim.static_site import build
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "site")
+            files = build(out, "https://example.org/pyodide")
+            self.assertLessEqual({"index.html", "app.js", "local.js", "worker.js", ".nojekyll",
+                                  os.path.join("examples", "catalog.json")}, set(files))
+            zname = next(f for f in files if f.startswith("xPDFsim-") and f.endswith(".zip"))
+            with open(os.path.join(out, "index.html"), encoding="utf-8") as fh:
+                html = fh.read()
+            self.assertIn('data-mode="static" data-pyodide="https://example.org/pyodide/" '
+                          f'data-package="{zname}"', html)
+            names = zipfile.ZipFile(os.path.join(out, zname)).namelist()
+            self.assertIn("xPDFsim/server.py", names)
+            self.assertFalse(any("static" in n.split("/")[1:-1] for n in names))
+            self.assertEqual(build(out, "https://example.org/pyodide"), files)  # same content, same name
+            other = os.path.join(d, "other")
+            os.mkdir(other)
+            with self.assertRaises(ValueError):      # a folder that is not a build is not replaced
+                build(other)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -83,7 +83,16 @@ const nameSvg = (n) => {
 };
 
 // ------------------------------------------------------------------ API
+// the static build (xPDFsim-gui --build-static) has no server: Python runs in the browser (local.js)
+const STATIC_BUILD = document.documentElement.dataset.mode === 'static';
+let local = null;
 async function api(path, body) {
+  if (STATIC_BUILD) {
+    local ??= import('./local.js').then((m) => m.start());
+    const j = await (await local)(path, body);
+    if (j.error) throw new Error(j.error);
+    return j;
+  }
   const r = await fetch(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
@@ -1636,6 +1645,10 @@ renderCalcInfo();
 // `xPDFsim file.cif ...` shows its result here: the file and its settings come from the server
 const CLI_CONVENTIONS = { G_r: 'G', g_r: 'g', D_r: 'D', GK_r: 'GK', R_r: 'R', rho_r: 'rho', T_r: 'T', N_r: 'N' };
 (async () => {
+  if (STATIC_BUILD) {                      // no command line tool behind the static build; start
+    local ??= import('./local.js').then((m) => m.start());   // loading Python while the user picks a file
+    return;
+  }
   try {
     const pre = await (await fetch('api/startup')).json();
     if (!pre.text) return;

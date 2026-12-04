@@ -1,7 +1,9 @@
 """Graphical user interface: JSON API + static three.js front end.
 
 Start it with ``xPDFsim-gui`` (or ``python -m xPDFsim.server``); the command
-line tool ``xPDFsim`` also uses it to show its result (see PRELOAD). The server
+line tool ``xPDFsim`` also uses it to show its result (see PRELOAD). The static
+build (``xPDFsim-gui --build-static``) needs no server: the browser runs this
+module in Pyodide and calls ``call()`` directly (see static/worker.js). The server
 is stateless: the browser keeps the CIF text and sends it again whenever a PDF
 or the list of distances has to be calculated. The X-ray weighted R(r)
 histograms are calculated here, together with the X-ray and neutron pair
@@ -308,6 +310,25 @@ def _forbidden(environ, path):
     return None
 
 
+def _api(path, raw):
+    """Answers one API request (path in API, raw: JSON body) -> (HTTP status, reply object)."""
+    try:
+        return "200 OK", API[path](json.loads(raw or b"{}"))
+    except ClientError as e:
+        return "400 Bad Request", {"error": str(e)}
+    except Exception as e:
+        return "500 Internal Server Error", {"error": f"Calculation failed: {e}"}
+
+
+def call(path, body=""):
+    """One API request without HTTP, for the static build (xPDFsim-gui --build-static): the
+    browser runs this module in Pyodide (static/worker.js). -> (status code, JSON text)."""
+    if path not in API:
+        return 404, json.dumps({"error": f"unknown API {path}"})
+    status, obj = _api(path, body.encode())
+    return int(status.split()[0]), json.dumps(obj)
+
+
 def app(environ, start_response):
     """WSGI application serving the API and the static files."""
     method, path = environ["REQUEST_METHOD"], environ.get("PATH_INFO", "/")
@@ -331,14 +352,12 @@ def app(environ, start_response):
             return js({"error": "POST required"}, "405 Method Not Allowed")
         try:
             length = int(environ.get("CONTENT_LENGTH") or 0)
-            if length > MAX_BODY:
-                raise ClientError("The file is too large.")
-            body = json.loads(environ["wsgi.input"].read(length) or b"{}")
-            return js(API[path](body))
-        except ClientError as e:
-            return js({"error": str(e)}, "400 Bad Request")
-        except Exception as e:
-            return js({"error": f"Calculation failed: {e}"}, "500 Internal Server Error")
+        except ValueError:
+            length = -1
+        if not 0 <= length <= MAX_BODY:
+            return js({"error": "The file is too large."}, "400 Bad Request")
+        status, obj = _api(path, environ["wsgi.input"].read(length))
+        return js(obj, status)
 
     # static files; the resolved path must stay inside the static folder
     rel = "index.html" if path in ("", "/") else path.lstrip("/")
@@ -399,7 +418,22 @@ def main():
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--no-browser", action="store_true",
                         help="do not open the GUI in the default browser")
+    parser.add_argument("--build-static", metavar="FOLDER",
+                        help="instead of starting the GUI, write it as static files to FOLDER, e.g. "
+                             "for GitHub Pages: Python then runs in the browser (Pyodide), no server is needed")
+    parser.add_argument("--pyodide", metavar="URL",
+                        help="with --build-static: base URL of Pyodide (default: the jsDelivr CDN)")
     args = parser.parse_args()
+    if args.build_static:
+        from .static_site import PYODIDE_URL, build
+        try:
+            files = build(args.build_static, args.pyodide or PYODIDE_URL)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        print(f"wrote {len(files)} files to {args.build_static}")
+        print(f"try it locally:  python -m http.server --directory {args.build_static}"
+              "  (then open http://localhost:8000)")
+        return
     serve(args.host, args.port, not args.no_browser)
 
 

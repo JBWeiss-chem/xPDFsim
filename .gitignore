@@ -220,3 +220,6 @@ __marimo__/
 
 # local Claude Code settings (preview servers)
 .claude/
+
+# static build of the GUI (xPDFsim-gui --build-static)
+_site/

@@ -7,6 +7,9 @@
 - Deuteration for the neutron functions: the percentage of D among the H atoms, in the GUI (box 3,
   per structure, applied instantly) and on the command line (`--deuteration`). The default is the
   natural abundance (0.015 %); the field is disabled for structures without hydrogen.
+- Browser version without installation: `xPDFsim-gui --build-static FOLDER` writes the GUI as static
+  files that run the Python package in the browser (Pyodide). The workflow `pages.yml` publishes it to
+  GitHub Pages for every release: https://jbweiss-chem.github.io/xPDFsim/
 
 ## 0.1.0
 

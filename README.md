@@ -13,6 +13,10 @@ graphical user interface in the browser. Read the documentation [here](https://x
 - Highlighting of the atom pairs that contribute most to a region of the PDF, with their share of it
 - Export of the simulated PDFs to a CSV file
 
+**Try it in the browser:** https://jbweiss-chem.github.io/xPDFsim/ (nothing to install; the calculations
+run on your computer, structures are not uploaded). The installed version is faster, works offline and
+adds the command line tool.
+
 ## Installation
 
 Use the package manager [pip](https://pip.pypa.io/en/stable/) to install xPDFsim. Its only dependency is numpy.
@@ -42,6 +46,22 @@ xPDFsim-gui
 ```
 
 All options are listed with `xPDFsim -h`.
+
+### Static build (no server)
+
+The graphical user interface can also run entirely in the browser, as plain files. This is the version at
+https://jbweiss-chem.github.io/xPDFsim/, rebuilt for every release by `.github/workflows/pages.yml`
+(one-time setup: Settings > Pages > Source: "GitHub Actions"). To build it yourself:
+
+```bash
+xPDFsim-gui --build-static site
+```
+
+writes the web app to the folder `site`. The browser runs the Python package itself with
+[Pyodide](https://pyodide.org) (Python compiled to WebAssembly) in a Web Worker. Pyodide and numpy
+(cached after the first visit) are loaded from the jsDelivr CDN; `--pyodide URL` points to another copy.
+The files must be served over HTTP (browsers do not run Web Workers from `file://`); to try the build
+locally, run `python -m http.server --directory site` and open http://localhost:8000.
 
 ## Contributing
 
