@@ -15,7 +15,7 @@
 </head>
 <body>
 <header>
-  <div class="brand">xPDFsim <span>simulation of X-ray and neutron pair distribution functions from CIF files</span></div>
+  <div class="brand">xPDFsim <small id="version" title="version of xPDFsim"></small><span>simulation of X-ray, neutron and electron pair distribution functions from CIF files</span></div>
   <div class="hdr-actions">
     <label class="btn" title="Open one or more CIF files (or drop them anywhere on the window); every structure in them is added to the list in the Structure box"><input type="file" id="file" accept=".cif" multiple hidden>Open CIF…</label>
     <select id="examples" title="Classic structures from the Crystallography Open Database (COD)"><option value="">Examples…</option></select>
@@ -38,7 +38,7 @@
     </section>
 
     <section class="card">
-      <h2><span class="num">2</span>Calculation <i class="info" data-tip="The distances between all atom pairs up to r max + 2.4 Å are sorted into histograms of width 'bin width', one per element pair, and weighted with bᵢbⱼ/⟨b⟩², which gives the weighted radial distribution function R(r) of Peterson et al. (2021), eq. 15 (X-ray scattering lengths b = Z·rₑ); the neutron functions are derived from them with the neutron weights. All functions are normalised per atom, so the result does not depend on the cell setting in the CIF. Partly occupied sites contribute with the product of both occupancies.&#10;Only these two settings need a recalculation; everything in box 3 is applied instantly."></i></h2>
+      <h2><span class="num">2</span>Calculation <i class="info" data-tip="The distances between all atom pairs up to r max + the reach of the broadest peak (at least 2.4 Å) are sorted into histograms of width 'bin width', one per element pair, and weighted with bᵢbⱼ/⟨b⟩², which gives the weighted radial distribution function R(r) of Peterson et al. (2021), eq. 15 (X-ray scattering lengths at Q = 0, b = Z·rₑ); the neutron and electron functions are derived from them with their own weights. All functions are normalised per atom, so the result does not depend on the cell setting in the CIF. Partly occupied sites contribute with the product of both occupancies.&#10;Only these two settings need a recalculation; everything in box 3 is applied instantly."></i></h2>
       <div class="settings">
         <span class="sl">r max</span>
         <span class="sv"><input type="number" id="rMax" value="20" min="1" max="100" step="1"> Å</span>
@@ -48,6 +48,7 @@
       <button id="calc" class="primary" disabled>Calculate PDF</button>
       <div id="progress" hidden><div></div></div>
       <div id="calcInfo" class="hint"></div>
+      <button id="methods" disabled title="A methods section for a paper as a text file: every parameter of the PDF on screen, the version of xPDFsim, the references in the order cited and the equivalent command line">Save methods section</button>
     </section>
   </aside>
 
@@ -94,6 +95,7 @@
         <span class="modes" role="group" aria-label="Dragging across the plot">
           <button class="small on" id="modeZoom" title="drag across the plot to zoom into an r range">zoom</button><button class="small" id="modePan" title="drag the plot to move the visible r range">pan</button>
         </span>
+        <span class="rrange" title="r range shown">r <input type="number" id="rFrom" step="0.5" min="0"> – <input type="number" id="rTo" step="0.5" min="0"> Å</span>
         <button class="small" id="resetZoom" title="show the full r range">full range</button>
         <button class="small" id="exportCsv" title="the curves shown (full r range) as a CSV file, in the format of the command line tool">CSV</button>
         <button class="small" id="exportSvg">SVG</button>
@@ -109,65 +111,114 @@
     <section class="card">
       <h2><span class="num">3</span>PDF options <i class="info" data-tip="All options in this box are applied to the calculated histograms instantly, without recalculating them."></i></h2>
 
-      <h3>Convention <i class="info" data-tip="Definitions and units of Peterson, Olds, McDonnell &amp; Page, J. Appl. Cryst. 54, 317 (2021), Table 4, with the corrections of Peterson &amp; Keen, J. Appl. Cryst. 54, 1542 (2021). All functions are derived from the same histograms. The X-ray scattering length of an atom is approximated by its value at Q = 0, b = Z·rₑ (the Q dependence of the form factors is neglected); ⟨b⟩² = (Σ cᵢbᵢ)² is given in barn; ρ₀ is the average number density.&#10;G(r) = 4πr[ρ(r) − ρ₀]: reduced pair distribution function (PDFgui), −4πρ₀r at low r, uniform weighting at all r.&#10;g(r) = ρ(r)/ρ₀: pair distribution function, 0 at low r and 1 at high r.&#10;D(r) = ⟨b⟩² G(r): differential correlation function.&#10;G_K(r) = ⟨b⟩²[g(r) − 1]: total radial distribution function (Keen 2001), −⟨b⟩² at low r.&#10;R(r): weighted radial distribution function, from which all others are derived.&#10;ρ(r) = R(r)/4πr²: density function.&#10;T(r) = ⟨b⟩² R(r)/r: total correlation function, symmetric peaks.&#10;N(r): running coordination number, the average number of atoms within r of an atom (not weighted by scattering lengths).&#10;The paper recommends G(r) and g(r).&#10;Neutron: the same functions with the coherent neutron scattering lengths (Neutron Data Booklet, Sears' values) instead of b = Z·rₑ. Some elements (e.g. H, Ti, Mn) have negative scattering lengths, so neutron partials and ⟨b⟩ can be negative or small. The neutron row has the functions most used with neutrons; R(r), ρ(r) and N(r) are available from the command line."></i></h3>
-      <div class="radlabel">X-ray</div>
-      <div class="seg" id="conv">
-        <button data-conv="G" data-rad="xray"><var>G</var>(<var>r</var>)</button>
-        <button data-conv="g" data-rad="xray"><var>g</var>(<var>r</var>)</button>
-        <button data-conv="D" data-rad="xray"><var>D</var>(<var>r</var>)</button>
-        <button data-conv="GK" data-rad="xray"><var>G</var><sub>K</sub>(<var>r</var>)</button>
-        <button data-conv="R" data-rad="xray"><var>R</var>(<var>r</var>)</button>
-        <button data-conv="rho" data-rad="xray"><var>ρ</var>(<var>r</var>)</button>
-        <button data-conv="T" data-rad="xray"><var>T</var>(<var>r</var>)</button>
-        <button data-conv="N" data-rad="xray"><var>N</var>(<var>r</var>)</button>
-      </div>
-      <div class="radlabel">neutron</div>
-      <div class="seg seg5" id="convN">
-        <button data-conv="G" data-rad="neutron"><var>G</var>(<var>r</var>)</button>
-        <button data-conv="g" data-rad="neutron"><var>g</var>(<var>r</var>)</button>
-        <button data-conv="D" data-rad="neutron"><var>D</var>(<var>r</var>)</button>
-        <button data-conv="GK" data-rad="neutron"><var>G</var><sub>K</sub>(<var>r</var>)</button>
-        <button data-conv="T" data-rad="neutron"><var>T</var>(<var>r</var>)</button>
-      </div>
-      <div class="settings deut">
-        <span class="sl">deuteration <i class="info" data-tip="Percentage of D among the H atoms of the structure, for the neutron functions. The coherent scattering length of H changes linearly from natural hydrogen (0.015 % D, b = −3.739 fm) to deuterium (100 %, b = 6.671 fm); 0 % is pure ¹H (b = −3.741 fm). Sites given as D in the CIF file stay D. Applied instantly; every structure keeps its own value. Not available for structures without hydrogen."></i></span>
-        <span class="sv"><input type="number" id="deut" value="0.015" min="0" max="100" step="any"> % D</span>
-      </div>
-      <div id="formula" class="formula"></div>
-
-      <h3>Broadening <i class="info" data-tip="Broadened function: every histogram bin is replaced by a Gaussian with standard deviation σ, a simple model of thermal motion and of the finite resolution of the experiment.&#10;Histogram: the function without broadening, at the resolution of the bin width (box 2): every bar is the average of the function over its bin. It is defined for every convention, as all of them are linear in the histogram of R(r); terms of the average density, such as −4πρ₀r in G(r), appear as bars too. The bars of the total are light grey, those of the partials in their colours.&#10;Only one of the two is shown at a time. The CSV export contains the curves shown."></i></h3>
-      <div class="settings">
-        <span class="sl">σ</span>
-        <span class="sv"><input type="range" id="sigmaRange" min="0.005" max="0.4" step="0.005" value="0.1">
-          <input type="number" id="sigma" min="0.001" max="0.4" step="0.005" value="0.1"> Å</span>
-      </div>
-      <div class="choice" role="radiogroup" aria-label="Curves shown">
-        <span class="muted">show</span>
-        <label><input type="radio" name="layer" id="showBroad" checked> broadened function</label>
-        <label><input type="radio" name="layer" id="histogram"> histogram</label>
-      </div>
-
-      <h3>r range</h3>
-      <div class="row gap"><input type="number" id="rFrom" step="0.5" min="0"> – <input type="number" id="rTo" step="0.5" min="0"> Å
-        <button class="small" id="resetRange">full</button></div>
-
-      <h3>Curves <i class="info" data-tip="Element–element partials (for X-rays, pairs with H are hidden at first; for neutrons, which H scatters strongly, they are shown), shown as their contributions to the total: the partial functions weighted with the Faber–Ziman weights W = cᵢcⱼbᵢbⱼ/⟨b⟩² (Peterson et al. 2021, eqs. 24, 26, 61 and 66), so they add up to the total. N(r) is not weighted by scattering lengths and is shown as total only. Click a name here or in the plot legend to hide or show it."></i>
+      <details class="sub" id="boxConvention" open>
+      <summary>
+        <h3>Convention <i class="info" data-tip="Definitions and units of Peterson, Olds, McDonnell &amp; Page, J. Appl. Cryst. 54, 317 (2021), Table 4, with the corrections of Peterson &amp; Keen, J. Appl. Cryst. 54, 1542 (2021). All functions are derived from the same histograms. The X-ray scattering length of an atom is its value at Q = 0, b = Z·rₑ, if the constant f = Z is chosen below (by default, the form factors f(Q) are used); ⟨b⟩² = (Σ cᵢbᵢ)² at Q = 0 is given in barn; ρ₀ is the average number density.&#10;G(r) = 4πr[ρ(r) − ρ₀]: reduced pair distribution function (PDFgui), −4πρ₀r at low r, uniform weighting at all r.&#10;g(r) = ρ(r)/ρ₀: pair distribution function, 0 at low r and 1 at high r.&#10;D(r) = ⟨b⟩² G(r): differential correlation function.&#10;G_K(r) = ⟨b⟩²[g(r) − 1]: total radial distribution function (Keen 2001), −⟨b⟩² at low r.&#10;R(r): weighted radial distribution function, from which all others are derived.&#10;ρ(r) = R(r)/4πr²: density function.&#10;T(r) = ⟨b⟩² R(r)/r: total correlation function, symmetric peaks.&#10;N(r): running coordination number, the average number of atoms within r of an atom (not weighted by scattering lengths).&#10;The paper recommends G(r) and g(r).&#10;Neutron: the same functions with the coherent neutron scattering lengths (Neutron Data Booklet, Sears' values) instead of the X-ray scattering lengths. Some elements (e.g. H, Ti, Mn) have negative scattering lengths, so neutron partials and ⟨b⟩ can be negative or small. The neutron row has the functions most used with neutrons; R(r), ρ(r) and N(r) are available from the command line.&#10;Electron: the same functions with the electron form factors f_e(Q) of Lobato &amp; Van Dyck, Acta Cryst. A70, 636 (2014), for neutral atoms in the kinematical approximation (single scattering; dynamical scattering and inelastic scattering are not modelled). By default with their Q dependence (see Reciprocal space); ⟨b⟩² = ⟨f_e(0)⟩² is given in Å² (1 Å² = 10⁸ barn; in barn, D(r), G_K(r) and T(r) would be of the order of 10⁹), so these functions are in Å² instead of barn. It is the non-relativistic value (at an acceleration voltage it is γ² times larger, e.g. 1.94 at 200 kV), which cancels in G(r) and g(r). Like the neutron row, the electron row has the most used functions; the others are available from the command line."></i></h3>
+      </summary>
+        <div class="radlabel">X-ray</div>
+        <div class="seg" id="conv">
+          <button data-conv="G" data-rad="xray"><var>G</var>(<var>r</var>)</button>
+          <button data-conv="g" data-rad="xray"><var>g</var>(<var>r</var>)</button>
+          <button data-conv="D" data-rad="xray"><var>D</var>(<var>r</var>)</button>
+          <button data-conv="GK" data-rad="xray"><var>G</var><sub>K</sub>(<var>r</var>)</button>
+          <button data-conv="R" data-rad="xray"><var>R</var>(<var>r</var>)</button>
+          <button data-conv="rho" data-rad="xray"><var>ρ</var>(<var>r</var>)</button>
+          <button data-conv="T" data-rad="xray"><var>T</var>(<var>r</var>)</button>
+          <button data-conv="N" data-rad="xray"><var>N</var>(<var>r</var>)</button>
+        </div>
+        <div class="radlabel">neutron</div>
+        <div class="seg seg5" id="convN">
+          <button data-conv="G" data-rad="neutron"><var>G</var>(<var>r</var>)</button>
+          <button data-conv="g" data-rad="neutron"><var>g</var>(<var>r</var>)</button>
+          <button data-conv="D" data-rad="neutron"><var>D</var>(<var>r</var>)</button>
+          <button data-conv="GK" data-rad="neutron"><var>G</var><sub>K</sub>(<var>r</var>)</button>
+          <button data-conv="T" data-rad="neutron"><var>T</var>(<var>r</var>)</button>
+        </div>
+        <div class="settings deut">
+          <span class="sl">deuteration <i class="info" data-tip="Percentage of D among the H atoms of the structure, for the neutron functions. The coherent scattering length of H changes linearly from natural hydrogen (0.015 % D, b = −3.739 fm) to deuterium (100 %, b = 6.671 fm); 0 % is pure ¹H (b = −3.741 fm). Sites given as D in the CIF file stay D. Applied instantly; every structure keeps its own value. Not available for structures without hydrogen."></i></span>
+          <span class="sv"><input type="number" id="deut" value="0.015" min="0" max="100" step="any"> % D</span>
+        </div>
+        <div class="radlabel">electron</div>
+        <div class="seg seg5" id="convE">
+          <button data-conv="G" data-rad="electron"><var>G</var>(<var>r</var>)</button>
+          <button data-conv="g" data-rad="electron"><var>g</var>(<var>r</var>)</button>
+          <button data-conv="D" data-rad="electron"><var>D</var>(<var>r</var>)</button>
+          <button data-conv="GK" data-rad="electron"><var>G</var><sub>K</sub>(<var>r</var>)</button>
+          <button data-conv="T" data-rad="electron"><var>T</var>(<var>r</var>)</button>
+        </div>
+        <div id="formula" class="formula"></div>
+      </details>
+      <details class="sub" id="boxCurves">
+      <summary>
+        <h3>Curves <i class="info" data-tip="Element–element partials (for X-rays, pairs with H are hidden at first; for neutrons, which H scatters strongly, they are shown), shown as their contributions to the total: the partial functions weighted with the Faber–Ziman weights W = cᵢcⱼbᵢbⱼ/⟨b⟩² (Peterson et al. 2021, eqs. 24, 26, 61 and 66), so they add up to the total. With the X-ray form factors, the weights depend on Q (see Reciprocal space); the partials still add up to the total. N(r) is not weighted by scattering lengths and is shown as total only. Click a name here or in the plot legend to hide or show it."></i>
         <span class="sep"></span><button class="small" id="curvesAll">all</button><button class="small" id="curvesNone">none</button></h3>
-      <div id="curveList" class="muted">–</div>
-      <h3>Highlighting <i class="info" data-tip="Left-click the plot to highlight the atom–atom distances of the region around that r in the 3D viewer; the highlighting stays while you turn the structure. Click into the highlighted region or press Esc to remove it.&#10;Region: r ± the half-width below (for the histogram: the bins whose centres lie in it).&#10;Every distance is given with its share of the area under the X-ray or neutron weighted pair density R(r) in the region. R(r) is never negative, so the shares add up to 100 % in every convention. Chemically nearly identical distances are grouped: the same element pair at distances that differ by at most the group width from the shortest one of the group (0: no grouping); symmetry-equivalent pairs always count as one distance. Groups below the minimum share are not highlighted (at most 8 are). Rod thickness: radius of the highlighted pairs. Other atoms: opacity of the rest of the structure while distances are highlighted (far left: hidden). Colours are colour-blind safe; the stronger a distance, the brighter its colour. With neutrons, contributions of pairs with a negative product of scattering lengths are negative: the shares then refer to the area under |R(r)| of all pairs and such distances are marked 'negative'."></i>
+      </summary>
+        <div id="curveList" class="muted">–</div>
+      </details>
+      <details class="sub" id="boxBroadening">
+      <summary>
+        <h3>Broadening <i class="info" data-tip="Broadened function: every pair of atoms gives a Gaussian peak.&#10;Constant σ (the default): every pair has the width σ, the simplest and most robust model of thermal motion and resolution.&#10;Displacement parameters: the width of every pair follows from the displacement parameters of its two atoms in the CIF (U or B, anisotropic or isotropic): σ² = u·Uᵢ·u + u·Uⱼ·u, the mean-square displacement of both atoms along the pair (unit vector u), as for uncorrelated thermal motion. Pairs along the long axes of the ellipsoids, of light or loosely bound atoms, get broader peaks. Atoms without displacement parameters count with U = σ²/2, so that a pair of two of them has the width σ; a note below says which ones. Without any displacement parameters in the CIF, every pair has the width σ.&#10;δ₁, δ₂, Q_broad: the widths depend on r as σ² = msd·(1 − δ₁/r − δ₂/r² + Q_broad²r²), as in PDFgui (Jeong et al., Phys. Rev. B 67, 104301 (2003)). Neighbouring atoms move together, which sharpens the near peaks: δ₂ (Å²) describes this at low temperature, δ₁ (Å) at high temperature (use one of them). Q_broad (Å⁻¹) broadens the far peaks (noise at high Q, instrument). They are a series in 1/r, meaningful only where the correction is small: where the factor reaches 0, the peaks get the smallest width, 0.02 Å, and a note appears. They also act on the constant σ.&#10;Bonds ρ₁, ρ₂, ρ₃: atoms 1, 2 and 3 bonds apart (bonds as in the viewer, from the covalent radii) move together, with the correlation coefficient ρ of their displacements: σ² = msd·(1 − ρ). This sharpens the peaks of bonded atoms in rigid groups, which the displacement parameters of the single atoms (and δ₁, δ₂, which depend on r only) cannot: e.g. 0.9, 0.8, 0.7 for organic linkers in frameworks with large displacement parameters. Pairs further apart are not correlated; δ₁, δ₂ and Q_broad act on top. Also with the constant σ.&#10;Histogram: the function without broadening, at the resolution of the bin width (box 2): every bar is the average of the function over its bin. It is defined for every convention, as all of them are linear in the histogram of R(r); terms of the average density, such as −4πρ₀r in G(r), appear as bars too. The bars of the total are light grey, those of the partials in their colours.&#10;Only one of the two is shown at a time. The CSV export contains the curves shown."></i></h3>
+      </summary>
+        <div class="choice" role="radiogroup" aria-label="Widths of the peaks">
+          <span class="muted">width</span>
+          <label><input type="radio" name="bmode" id="bConst" checked> <span>constant σ</span></label>
+          <label><input type="radio" name="bmode" id="bAdp"> <span>displacement parameters</span></label>
+        </div>
+        <div class="settings">
+          <span class="sl">σ</span>
+          <span class="sv"><input type="range" id="sigmaRange" min="0.005" max="0.4" step="0.005" value="0.1">
+            <input type="number" id="sigma" min="0.001" max="0.4" step="0.005" value="0.1"> Å</span>
+          <span class="sl">δ₁, δ₂</span>
+          <span class="sv"><input type="number" id="delta1" min="0" max="5" step="0.1" value="0"> Å
+            <input type="number" id="delta2" min="0" max="20" step="0.5" value="0"> Å²</span>
+          <span class="sl">bonds ρ<sub>1–3</sub></span>
+          <span class="sv"><input type="number" id="bc1" min="0" max="0.99" step="0.05" value="0" aria-label="correlation of atoms 1 bond apart">
+            <input type="number" id="bc2" min="0" max="0.99" step="0.05" value="0" aria-label="correlation of atoms 2 bonds apart">
+            <input type="number" id="bc3" min="0" max="0.99" step="0.05" value="0" aria-label="correlation of atoms 3 bonds apart"></span>
+          <span class="sl">Q<sub>broad</sub></span>
+          <span class="sv"><input type="number" id="qbroad" min="0" max="0.05" step="0.005" value="0"> Å⁻¹</span>
+        </div>
+        <div id="adpNote"></div>
+        <div class="choice" role="radiogroup" aria-label="Curves shown">
+          <span class="muted">show</span>
+          <label><input type="radio" name="layer" id="showBroad" checked> broadened function</label>
+          <label><input type="radio" name="layer" id="histogram"> histogram</label>
+        </div>
+      </details>
+      <details class="sub" id="boxReciprocal">
+      <summary>
+        <h3>Reciprocal space <i class="info" data-tip="Form factors f(Q) (the default): the X-ray weight of an atom pair, cᵢcⱼfᵢ(Q)fⱼ(Q)/⟨f(Q)⟩², depends on Q, as light atoms scatter relatively less at high Q than heavy ones. The form factors are those of Waasmaier &amp; Kirfel, Acta Cryst. A51, 416 (1995). Their Q dependence is taken into account exactly up to Q max with the method of Masson &amp; Thomas, J. Appl. Cryst. 46, 461 (2013): every partial is convolved with the Fourier transform of the Q dependence of its weight. The heavy-atom pairs gain weight, the light ones lose it, and peaks of pairs with different form factors get slightly asymmetric wings. Electrons: the same method with the electron form factors f_e(Q) of Lobato &amp; Van Dyck, Acta Cryst. A70, 636 (2014), which fall off much faster with Q than the X-ray ones; their ratios change strongly with Q, so the form factors matter even more.&#10;Constant f(0): the value at Q = 0 at all Q; for X-rays the usual approximation f = Z, b = Z·rₑ, which can be far off for structures with heavy and light atoms. For electrons, f_e(0) ∝ Z⟨r²⟩ is large for atoms with diffuse outer shells (e.g. Na, Ti), so the constant weights can be off even in the opposite direction; use it only for comparison. Q max then only matters for the termination ripples. Neutron scattering lengths do not depend on Q, so the choice is greyed out for neutrons. The total at Q = 0 and the asymptotes are unchanged; D(r), G_K(r) and T(r) keep ⟨b⟩² at Q = 0.&#10;Termination ripples: the oscillations and broadening caused by ending the Fourier transform at Q max, as in measured PDFs (all radiations).&#10;Both act on the broadened functions except N(r); the histogram keeps the weights at Q = 0. Q max is at most 75.4 Å⁻¹ (sinθ/λ = 6 Å⁻¹, the range of the form factors of both radiations). In the highlighting, each pair weight is scaled with the mean of its Q dependence over [0, Q max]."></i></h3>
+      </summary>
+        <div class="settings">
+          <span class="sl">Q max</span>
+          <span class="sv"><input type="number" id="qmax" min="1" max="75.4" step="0.5" value="25"> Å⁻¹</span>
+        </div>
+        <div class="choice" role="radiogroup" aria-label="Form factors of X-rays and electrons">
+          <label><input type="radio" name="xrayF" id="formFactors" checked> <span>form factors <var>f</var>(<var>Q</var>)</span></label>
+          <label><input type="radio" name="xrayF" id="constantF"> <span>constant <var>f</var>(0)</span></label>
+        </div>
+        <div class="choice">
+          <label><input type="checkbox" id="termination"> termination ripples</label>
+        </div>
+      </details>
+      <details class="sub" id="boxHighlighting">
+      <summary>
+        <h3>Highlighting <i class="info" data-tip="Left-click the plot to highlight the atom–atom distances of the region around that r in the 3D viewer; the highlighting stays while you turn the structure. Click into the highlighted region or press Esc to remove it.&#10;Region: r ± the half-width below (for the histogram: the bins whose centres lie in it).&#10;Every distance is given with its share of the area under the X-ray or neutron weighted pair density R(r) in the region. R(r) is never negative, so the shares add up to 100 % in every convention. Chemically nearly identical distances are grouped: the same element pair at distances that differ by at most the group width from the shortest one of the group (0: no grouping); symmetry-equivalent pairs always count as one distance. Groups below the minimum share are not highlighted (at most 8 are); if none reaches it, e.g. in a broad peak of several distances, the strongest ones (at least half the share of the strongest, at most 4) are shown with a note. Rod thickness: radius of the highlighted pairs. Other atoms: opacity of the rest of the structure while distances are highlighted (far left: hidden). Colours are colour-blind safe; the stronger a distance, the brighter its colour. With neutrons, contributions of pairs with a negative product of scattering lengths are negative: the shares then refer to the area under |R(r)| of all pairs and such distances are marked 'negative'."></i>
         <span class="sep"></span><button class="small" id="hlClear">clear</button></h3>
-      <div class="settings">
-        <span class="sl">region</span>
-        <span class="sv">r ± <input type="number" id="hlWidth" value="0.1" min="0.005" max="5" step="0.05"> Å</span>
-        <span class="sl">group within</span>
-        <span class="sv"><input type="number" id="hlGroupW" value="0.03" min="0" max="1" step="0.01"> Å</span>
-        <span class="sl">min. share</span>
-        <span class="sv"><input type="number" id="hlMin" value="10" min="0" max="100" step="1"> <span>% of the <var>R</var>(<var>r</var>) area</span></span>
-        <span class="sl">rod thickness</span>
-        <span class="sv"><input type="range" id="hlRod" min="0.05" max="0.6" step="0.01" value="0.2"> <span id="hlRodVal" class="val"></span></span>
-        <span class="sl">other atoms</span>
-        <span class="sv"><input type="range" id="hlDim" min="0" max="1" step="0.02" value="0.38"> <span id="hlDimVal" class="val"></span></span>
-      </div>
+      </summary>
+        <div class="settings">
+          <span class="sl">region</span>
+          <span class="sv">r ± <input type="number" id="hlWidth" value="0.1" min="0.005" max="5" step="0.05"> Å</span>
+          <span class="sl">group within</span>
+          <span class="sv"><input type="number" id="hlGroupW" value="0.03" min="0" max="1" step="0.01"> Å</span>
+          <span class="sl">min. share</span>
+          <span class="sv"><input type="number" id="hlMin" value="10" min="0" max="100" step="1"> <span>% of the <var>R</var>(<var>r</var>) area</span></span>
+          <span class="sl">rod thickness</span>
+          <span class="sv"><input type="range" id="hlRod" min="0.05" max="0.6" step="0.01" value="0.2"> <span id="hlRodVal" class="val"></span></span>
+          <span class="sl">other atoms</span>
+          <span class="sv"><input type="range" id="hlDim" min="0" max="1" step="0.02" value="0.38"> <span id="hlDimVal" class="val"></span></span>
+        </div>
+      </details>
 
     </section>
   </aside>

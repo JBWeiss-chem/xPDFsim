@@ -31,17 +31,38 @@ This calculates the PDF and shows it, together with the structure, in the graphi
      - Function: ``G_r``, ``g_r``, ``D_r``, ``GK_r``, ``R_r``, ``rho_r``, ``T_r`` or ``N_r`` (see the Introduction)
      - ``g_r``
    * - ``--radiation``
-     - ``xray`` or ``neutron``: the scattering lengths that weight the atom pairs
+     - ``xray``, ``neutron`` or ``electron``: the scattering lengths that weight the atom pairs
      - ``xray``
    * - ``--deuteration``
      - Neutrons: percentage of D among the H atoms. The scattering length of H changes linearly from natural hydrogen to D (0: pure :sup:`1`\ H); sites given as D in the cif file stay D
      - 0.015 (natural abundance)
+   * - ``--form-factors``
+     - X-rays and electrons: ``Q`` weights the atom pairs with the :math:`Q`-dependent form factors :math:`f(Q)` or :math:`f_\mathrm{e}(Q)` up to ``--qmax``; ``constant`` uses their values at :math:`Q = 0` at all :math:`Q`, i.e. :math:`b = Z r_\mathrm{e}` for X-rays and :math:`b = f_\mathrm{e}(0)` for electrons (see the Introduction)
+     - ``Q``
+   * - ``--termination``
+     - Include the termination ripples of a Fourier transform up to ``--qmax`` (all radiations)
+     - off
+   * - ``--qmax``
+     - Maximum :math:`Q` in Å\ :sup:`-1` of the form factors :math:`f(Q)` and of ``--termination`` (at most 75.4)
+     - 25
    * - ``-r``, ``--r_max``
      - Maximum distance in Å
      - 20
+   * - ``--broadening``
+     - Widths of the peaks: ``constant`` the width ``--sigma`` for every pair, ``adp`` from the displacement parameters of both atoms in the cif file (see the Introduction)
+     - ``constant``
+   * - ``-V``, ``--version``
+     - Print the version and exit
+     -
    * - ``-s``, ``--sigma``
-     - Standard deviation of the Gaussian broadening in Å
+     - Standard deviation of the Gaussian peaks in Å: of every pair with ``--broadening constant``, else of the pairs of atoms without displacement parameters (they count with :math:`U_\mathrm{iso} = \sigma^2/2`)
      - 0.1
+   * - ``--bond-corr``
+     - Correlation coefficients :math:`\rho_1, \rho_2, \rho_3` of the motion of atoms 1, 2 and 3 bonds apart (one to three values, at least 0 and below 1; missing ones are 0): their widths are :math:`\sigma^2 = \sigma'^2 (1 - \rho_n)`, e.g. ``--bond-corr 0.9 0.8 0.7`` (see the Introduction)
+     - none
+   * - ``--delta1``, ``--delta2``, ``--qbroad``
+     - r dependence of the widths, :math:`\sigma^2 = \sigma'^2 (1 - \delta_1/r - \delta_2/r^2 + Q_\mathrm{broad}^2 r^2)` as in PDFgui, in Å, Å\ :sup:`2` and Å\ :sup:`-1`
+     - 0
    * - ``-his``, ``--histogram``
      - Use the raw histogram instead of the broadened function
      - off
@@ -61,7 +82,7 @@ For example, this saves the neutron :math:`G(r)` without opening the browser:
 
     xPDFsim -p G_r --radiation neutron -o --no-plot example.cif
 
-The csv file is named after the cif file, the function and, for neutrons, ``_neutron``, e.g. *example_G_r_neutron.csv*; with a deuteration other than the natural one, it is added, e.g. *example_G_r_neutron_D100.csv*. Its columns are the distance ``radii`` (in Å), one column per element pair (the partials, which add up to the total) and ``total``. The broadened functions are given on a grid of 0.02 Å up to r max, the histograms at the bin centres. Note that on file systems that do not distinguish upper and lower case (the default on macOS and Windows), *example_g_r.csv* and *example_G_r.csv* are the same file.
+The csv file is named after the cif file, the function and, for neutrons and electrons, ``_neutron`` or ``_electron``, e.g. *example_G_r_neutron.csv*; with a deuteration other than the natural one, it is added, e.g. *example_G_r_neutron_D100.csv*; X-ray and electron functions get ``_Qmax`` with the :math:`Q_\mathrm{max}` of the form factors (e.g. *example_G_r_Qmax25.csv*) or ``_constf`` with the constant :math:`f(0)`; ``_adp`` marks widths from the displacement parameters of the cif file (only when it contains any), ``_bc`` followed by the correlations (e.g. ``_bc0.9-0.8-0.7``) marks ``--bond-corr``, and ``_d1``, ``_d2`` and ``_qb`` followed by the value mark :math:`\delta_1`, :math:`\delta_2` and :math:`Q_\mathrm{broad}` other than 0 (e.g. *example_G_r_adp_d11.5_Qmax25.csv*); ``_term`` is added for the termination ripples (e.g. *example_G_r_neutron_term_Qmax25.csv*). Its columns are the distance ``radii`` (in Å), one column per element pair (the partials, which add up to the total) and ``total``. The unit of the values is printed with the file name; for electrons, Å\ :sup:`2` takes the place of barn (see the Introduction). The broadened functions are given on a grid of 0.02 Å up to r max, the histograms at the bin centres. Note that on file systems that do not distinguish upper and lower case (the default on macOS and Windows), *example_g_r.csv* and *example_G_r.csv* are the same file.
 
 The command line reads cif files only. A file may contain several structures (data blocks); the command line tool uses the first one, the GUI offers all of them.
 
@@ -95,18 +116,22 @@ Calculation (box 2)
 ===================
 The histograms are calculated up to *r max* with the *bin width* given here, for the whole unit cell. Only these two settings need a recalculation (*Calculate PDF*); everything else is applied instantly.
 
+*Save methods section* writes a text file for the methods section of a paper that uses the PDF on screen: a paragraph with the function, the radiation and weights, the peak widths and every other parameter and the version of xPDFsim, the references in the order cited (xPDFsim through its Zenodo DOI, https://doi.org/10.5281/zenodo.17313574, which stands for all versions; the record of every version gives its own DOI), and the equivalent command line. The compound is a placeholder, *[compound]*: replace it, and give the crystal structure and its reference yourself. Check the text and adapt it to your paper.
+
 PDF options (box 3)
 ===================
-* **Convention**: the function shown, for X-rays (upper rows: :math:`G(r)`, :math:`g(r)`, :math:`D(r)`, :math:`G_\mathrm{K}(r)`, :math:`R(r)`, :math:`\rho(r)`, :math:`T(r)`, :math:`N(r)`) or neutrons (lower row: the functions most used with neutrons). The box below the buttons gives the definition, the unit and :math:`\langle b \rangle^2` of the structure. Switching between functions is animated and needs no recalculation.
+The options are grouped in boxes that open and close with a click on their heading; *Convention* is open at the start.
+
+* **Convention**: the function shown, for X-rays (upper rows: :math:`G(r)`, :math:`g(r)`, :math:`D(r)`, :math:`G_\mathrm{K}(r)`, :math:`R(r)`, :math:`\rho(r)`, :math:`T(r)`, :math:`N(r)`), neutrons or electrons (lower rows: the functions most used with them). The box below the buttons gives the definition, the unit and :math:`\langle b \rangle^2` of the structure. Switching between functions is animated and needs no recalculation.
 * **Deuteration**: for the neutron functions, the percentage of D among the H atoms of the structure (default: the natural abundance, 0.015 %). Every structure keeps its own value; it is not available for structures without hydrogen.
-* **Broadening**: the standard deviation σ of the Gaussian broadening (up to 0.4 Å), and whether the broadened function or the histogram is shown. 
-* **r range**: the range of the plot.
-* **Curves**: the total and the element–element partials, and the asymptotes of the function (its low-r and high-r limits, Table 4 of Peterson *et al.*). Click a name to hide or show the curve. For X-rays, pairs with hydrogen are hidden at first, as H scatters X-rays weakly; for neutrons they are shown.
+* **Curves**: the total and the element–element partials, and the asymptotes of the function (its low-r and high-r limits, Table 4 of Peterson *et al.*). Click a name to hide or show the curve. For X-rays, pairs with hydrogen are hidden at first, as H scatters X-rays and electrons weakly; for neutrons they are shown.
+* **Broadening**: the widths of the peaks: a *constant σ* (default, up to 0.4 Å) or from the *displacement parameters* of the CIF (not available for files without them); σ is also used for the atoms without displacement parameters, which a note below lists (a warning if the file has none at all; the structure box says which atoms have anisotropic or isotropic ones). *bonds* :math:`\rho_{1\text{–}3}` sharpen the peaks of atoms 1, 2 and 3 bonds apart (bonds as drawn in the viewer); :math:`\delta_1`, :math:`\delta_2` and :math:`Q_\mathrm{broad}` make the widths depend on r, with a note where they would make widths zero (see the Introduction). Also whether the broadened function or the histogram is shown; all of it is applied instantly. 
+* **Reciprocal space**: the form factors :math:`f(Q)` of X-rays and electrons (default) or their constant values at :math:`Q = 0` (:math:`f = Z` for X-rays), and the termination ripples, both up to :math:`Q_\mathrm{max}` (see the Introduction). The form-factor choice is greyed out for the neutron functions, as is :math:`Q_\mathrm{max}` unless the termination ripples are on; applied instantly like everything in this box.
 * **Highlighting**: the settings for highlighting distances in the viewer (see below).
 
 Plot of the PDF (box 4)
 =======================
-Hover the plot to read off the values of all curves. In *zoom* mode (the default), drag across the plot to zoom into an r range; in *pan* mode, drag it to move the visible range. The mouse wheel zooms around the cursor in both modes, a double-click or *full range* shows the whole range. Click a name in the legend to hide or show the curve. *CSV*, *SVG* and *PNG* export the curves shown; the csv file has the format of the command line tool.
+Hover the plot to read off the values of all curves. In *zoom* mode (the default), drag across the plot to zoom into an r range; in *pan* mode, drag it to move the visible range. The mouse wheel zooms around the cursor in both modes, a double-click or *full range* shows the whole range; the fields *r* … Å next to them show the range and set it. Click a name in the legend to hide or show the curve. *CSV*, *SVG* and *PNG* export the curves shown; the csv file has the format of the command line tool.
 
 .. figure:: gui_plot_neutron.png
    :width: 100 %
@@ -122,4 +147,4 @@ Every highlighted distance is listed in the viewer with its share of the area un
 
 Chemically nearly identical distances are grouped and highlighted together, e.g. the six Zn–N bonds of the two Zn sites of ZIF-4 (1.977–1.997 Å): a group holds the distances of one element pair that differ by at most the *group width* (default 0.03 Å) from the shortest one of the group. Symmetry-equivalent pairs always count as one distance.
 
-The settings in box 3: the half-width of the *region*, the *group width* (0: no grouping), the *minimum share* of a highlighted group (default 10 %; at most eight groups are highlighted), the *rod thickness* and the visibility of the *other atoms* (far left: hidden). Partials that are hidden in the plot are not highlighted.
+The settings in box 3: the half-width of the *region*, the *group width* (0: no grouping), the *minimum share* of a highlighted group (default 10 %; at most eight groups are highlighted; if no group reaches it, as in a broad peak made of several distances that each hold a small part of it, the strongest groups are shown with a note: those with at least half the share of the strongest, at most four), the *rod thickness* and the visibility of the *other atoms* (far left: hidden). Partials that are hidden in the plot are not highlighted.

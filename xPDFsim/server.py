@@ -6,7 +6,7 @@ build (``xPDFsim-gui --build-static``) needs no server: the browser runs this
 module in Pyodide and calls ``call()`` directly (see static/worker.js). The server
 is stateless: the browser keeps the CIF text and sends it again whenever a PDF
 or the list of distances has to be calculated. The X-ray weighted R(r)
-histograms are calculated here, together with the X-ray and neutron pair
+histograms are calculated here, together with the X-ray, neutron and electron pair
 weights; switching the PDF convention and radiation, broadening and plotting
 happen in the browser.
 """
@@ -28,17 +28,18 @@ import math
 import numpy as np
 
 from .cif import read_structures
-from .elements import ATOMIC_NUMBERS, COVALENT_RADII, D_NATURAL, color, is_metal
-from .pdf import NEUTRON_B, gen_R_r, pair_weights, partial_labels, scattering_length
+from .elements import ATOMIC_NUMBERS, COVALENT_RADII, D_NATURAL, color
+from .formfactors import LOBATO_VAN_DYCK, Q_MAX_FIT, WAASMAIER_KIRFEL, electron_form_factor, form_factor
+from .version import CITATION, stamp_version, version
+from .pdf import NEUTRON_B, bond_counts, gen_R_r, max_width, pair_msd, pair_weights, partial_labels, scattering_length
 
 STATIC = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))
 MAX_BODY = 50 * 1024 * 1024     # bytes of a request
 MAX_R = 100.0                   # Angstrom
 MAX_BINS = 200_000
 SIGMA_MAX = 0.4                 # Angstrom, largest broadening of the GUI (SIGMA_MAX in app.js)
-R_EXTRA = 6 * SIGMA_MAX         # the histograms go beyond r_max by the reach of the Gaussians
-BOND_TOLERANCE = 0.45           # Angstrom added to the sum of covalent radii
-MIN_BOND = 0.6                  # shorter contacts are alternative (disordered) positions
+QBROAD_MAX = 0.05               # 1/Angstrom, largest Q_broad of the GUI (QBROAD_MAX in app.js)
+R_EXTRA = 6 * SIGMA_MAX         # the histograms go beyond r_max by the reach of the Gaussians (at least)
 TYPE_WINDOW = 0.02              # Angstrom, windows in which the strongest distance types are kept
 TYPES_PER_WINDOW = 12
 
@@ -84,20 +85,8 @@ def structure_payload(structure):
             "color": color(el),
         })
 
-    # Directed bonds i -> j (+ cell offset); every bond appears in both directions.
-    # Covalent radii overestimate the contact distances of large cations, so in
-    # structures with nonmetals, metal-metal contacts (e.g. Na-Na in NaF, K-K in
-    # KCl) are not drawn as bonds; pure metals and alloys keep them.
-    radii = np.array([a["r"] for a in atoms])
-    metal = np.array([is_metal(a["el"]) for a in atoms])
-    cutoff = 2 * radii.max() + BOND_TOLERANCE
-    centers, neighbors, offsets, distances = structure.neighbor_list(cutoff)
-    bonded = ((distances < radii[centers] + radii[neighbors] + BOND_TOLERANCE)
-              & (distances > MIN_BOND))
-    if not metal.all():
-        bonded &= ~(metal[centers] & metal[neighbors])
-    bonds = [[int(i), int(j), [int(n) for n in offset]]
-             for i, j, offset in zip(centers[bonded], neighbors[bonded], offsets[bonded])]
+    # directed bonds i -> j (+ cell offset), in both directions (Structure.bonds())
+    bonds = [[int(i), int(j), [int(n) for n in offset]] for i, j, offset in zip(*structure.bonds())]
 
     return {
         "atoms": atoms,
@@ -109,7 +98,17 @@ def structure_payload(structure):
         "formula": formula(structure),
         "space_group": structure.space_group,
         "ordered": structure.is_ordered,
+        "adp": adp_summary(structure),
     }
+
+
+def adp_summary(structure):
+    """Which sites have displacement parameters: numbers of sites with anisotropic and
+    isotropic ones, and the labels of those without (at most 12)."""
+    kinds = structure.adp_kind
+    missing = list(dict.fromkeys(label for label, k in zip(structure.labels, kinds) if k is None))
+    return {"sites": len(kinds), "aniso": kinds.count("aniso"), "iso": kinds.count("iso"),
+            "none": kinds.count(None), "missing": missing[:12], "n_missing_labels": len(missing)}
 
 
 def pdf_payload(structure, r_max, dr):
@@ -119,10 +118,15 @@ def pdf_payload(structure, r_max, dr):
     chosen there (b_H = b(natural H) at d_natural % D, linear up to b_D at 100 %)."""
     if not 0 < r_max <= MAX_R:
         raise ClientError(f"r max must be between 0 and {MAX_R:g} Å.")
-    if not 0 < dr or (r_max + R_EXTRA) / dr > MAX_BINS:
+    r_extra = reach(structure, r_max)
+    if not 0 < dr or (r_max + r_extra) / dr > MAX_BINS:
         raise ClientError(f"The bin width must be positive and give at most {MAX_BINS} bins.")
     start = time.time()
-    table, rho = gen_R_r(structure, r_max, dr, verbose=False, r_extra=R_EXTRA)
+    # also the histograms split by the width of the pairs (displacement parameters, if any) and
+    # by the number of bonds between the atoms (for their correlated motion)
+    adp = bool(structure.has_adp.any())
+    table, rho, cells = gen_R_r(structure, r_max, dr, verbose=False, r_extra=r_extra, cells=True, adp=adp,
+                                bonds=True)
     weights, mean_b2 = pair_weights(structure)
     # neutrons: the browser converts the X-ray partials with the ratio of the bb factors
     composition = structure.composition()
@@ -133,6 +137,25 @@ def pdf_payload(structure, r_max, dr):
                    "b_D": NEUTRON_B["D"], "d_natural": D_NATURAL}
     except ValueError as e:
         neutron = {"error": str(e)}
+    # X-ray form factors f(Q) (Waasmaier & Kirfel), for weighting the pairs in the browser
+    try:
+        for el in composition:
+            form_factor(el, 0.0)
+        symbol = lambda el: "H" if el == "D" else el
+        xray = {"f": {el: WAASMAIER_KIRFEL[symbol(el)] for el in composition},
+                "fraction": {el: amount / total for el, amount in composition.items()},
+                "q_max_fit": Q_MAX_FIT}
+    except ValueError as e:
+        xray = {"error": str(e)}
+    # electron form factors f_e(Q) (Lobato & Van Dyck): weights at Q = 0 and their Q dependence
+    try:
+        for el in composition:
+            electron_form_factor(el, 0.0)
+        symbol = lambda el: "H" if el == "D" else el
+        electron = {"f": {el: LOBATO_VAN_DYCK[symbol(el)] for el in composition},
+                    "fraction": {el: amount / total for el, amount in composition.items()}}
+    except ValueError as e:
+        electron = {"error": str(e)}
     return {
         "r_max": r_max,
         "dr": dr,
@@ -143,9 +166,25 @@ def pdf_payload(structure, r_max, dr):
         "mean_b2": mean_b2,
         "weights": weights,
         "neutron": neutron,
+        "xray": xray,
+        "electron": electron,
         "partials": {label: [float(f"{y:.7g}") for y in table[label]] for label in partial_labels(table)},
+        # per element pair the cells (bin index, msd from the displacement parameters in Å^2, number
+        # of sites without them, bonds between the sites (0: more than 3), R(r) per bin) of
+        # pdf.gen_R_r(cells=True, bonds=True); without displacement parameters, m = 0 and k = 2
+        "adp": adp,
+        "cells": {label: {"b": np.rint((c["r"] - table["radii"][0]) / dr).astype(int).tolist(),
+                          "m": [float(f"{x:.5g}") for x in c["m"]], "k": c["k"].tolist(),
+                          "nb": c["n"].tolist(), "w": [float(f"{y:.7g}") for y in c["w"]]}
+                  for label, c in cells.items()},
         "seconds": round(time.time() - start, 2),
     }
+
+
+def reach(structure, r_max):
+    """How far the histograms go beyond r_max: the reach (6 sigma) of the widest peak, for the
+    largest sigma and Q_broad of the GUI, and the displacement parameters."""
+    return max(R_EXTRA, 6 * max_width(structure, SIGMA_MAX, r_max, qbroad=QBROAD_MAX))
 
 
 def distance_types(structure, r_max):
@@ -154,7 +193,7 @@ def distance_types(structure, r_max):
     Pairs of the same two site labels at the same distance (to 0.001 Å) are
     symmetry equivalent and form one type, represented by one of its pairs.
     Within every window of TYPE_WINDOW only the TYPES_PER_WINDOW types with
-    the largest X-ray weight and those with the largest neutron weight are kept.
+    the largest X-ray, neutron and electron weights are kept.
 
     Args:
         structure (Structure): Structure as shown in the viewer.
@@ -170,6 +209,11 @@ def distance_types(structure, r_max):
         With neutrons, the weight (sum of the signed b_i b_j) depends on the
         scattering length b_H of H, which the deuteration sets in the browser:
         w_n = wn0 + wn1 b_H + wn2 b_H^2; its norm follows from <b> there.
+        For electrons, "we" and "norm_e" are the same with f_e(0) instead of Z
+        (None if an element has no electron form factor). "m", "k" and "nb" give the
+        width of the type (pdf.pair_msd()): the mean-square displacement along the
+        pair from the displacement parameters, the number of its sites without them,
+        and the number of bonds between them (pdf.bond_counts()).
     """
     _, label_index = np.unique(np.array(structure.labels), return_inverse=True)
     weight = structure.site_weights(ATOMIC_NUMBERS)
@@ -179,6 +223,11 @@ def distance_types(structure, r_max):
         v = np.array([sp.get("H", 0.0) for sp in structure.species])
     except KeyError:
         u = v = None
+    try:
+        f_e0 = {el: float(electron_form_factor(el, 0.0)) for el in structure.composition()}
+        weight_e = structure.site_weights(f_e0)
+    except ValueError:
+        weight_e = None
     centers, neighbors, offsets, distances = structure.neighbor_list(r_max)
     # every pair once (the neighbor list contains both directions)
     image_key = offsets[:, 0] * 10**6 + offsets[:, 1] * 10**3 + offsets[:, 2]
@@ -192,6 +241,7 @@ def distance_types(structure, r_max):
     _, first, inverse, count = np.unique(keys, axis=0, return_index=True, return_inverse=True, return_counts=True)
     inverse = inverse.ravel()
     w_sum = np.bincount(inverse, weights=w)
+    we_sum = np.bincount(inverse, weights=weight_e[c] * weight_e[n]) if weight_e is not None else None
     if u is not None:
         wn = [np.bincount(inverse, weights=x) for x in (u[c] * u[n], u[c] * v[n] + v[c] * u[n], v[c] * v[n])]
     else:
@@ -211,6 +261,8 @@ def distance_types(structure, r_max):
 
     wn_at = lambda b_h: wn[0] + wn[1] * b_h + wn[2] * b_h**2
     keep = strongest(w_sum)
+    if we_sum is not None:
+        keep = np.union1d(keep, strongest(we_sum))
     for b_h in (NEUTRON_B["H"], NEUTRON_B["D"]):
         keep = np.union1d(keep, strongest(np.abs(wn_at(b_h))))
     keep = keep[np.argsort(dk[keep], kind="stable")]
@@ -218,12 +270,18 @@ def distance_types(structure, r_max):
 
     n_atoms = structure.num_atoms()
     mean_z = weight.sum() / n_atoms
+    # symmetry-equivalent pairs have the same width, so the representative pair gives it
+    msd, missing = pair_msd(structure, c[rows], n[rows], off[rows])
     return {
+        "m": [float(f"{x:.5g}") for x in msd], "k": missing.tolist(),
+        "nb": bond_counts(structure, c[rows], n[rows], off[rows]).tolist(),
         "norm": 2 / (n_atoms * mean_z**2),
         # neutrons: coefficients of the signed weights in b_H (None without scattering lengths)
         **{f"wn{k}": [float(f"{x:.6g}") for x in wn[k][keep]] if u is not None else None for k in range(3)},
         "d": dk[keep].tolist(), "n": count[keep].tolist(),
         "w": [float(f"{x:.4g}") for x in w_sum[keep]],
+        "we": [float(f"{x:.4g}") for x in we_sum[keep]] if we_sum is not None else None,
+        "norm_e": 2 / (n_atoms * (weight_e.sum() / n_atoms) ** 2) if weight_e is not None else None,
         "i": c[rows].tolist(), "j": n[rows].tolist(), "img": off[rows].tolist(),
     }
 
@@ -252,6 +310,7 @@ def api_load(body):
     r_max, dr = _settings(body)
     return {
         "warnings": messages,
+        "version": version(), "citation": CITATION,
         "structures": [{"block": k, "name": name,
                         "structure": structure_payload(s),
                         "pdf": pdf_payload(s, r_max, dr)}
@@ -274,8 +333,9 @@ def api_distances(body):
     r_max, _ = _settings(body)
     if not 0 < r_max <= MAX_R:
         raise ClientError(f"r max must be between 0 and {MAX_R:g} Å.")
-    # the broadened contributions of distances up to R_EXTRA beyond r_max reach into the plot
-    return {"distances": distance_types(structures[block][1], r_max + R_EXTRA)}
+    # the broadened contributions of distances up to the reach of the peaks beyond r_max reach into the plot
+    structure = structures[block][1]
+    return {"distances": distance_types(structure, r_max + reach(structure, r_max))}
 
 
 API = {"/api/load": api_load, "/api/pdf": api_pdf, "/api/distances": api_distances}
@@ -368,7 +428,10 @@ def app(environ, start_response):
     if content_type in ("text/javascript", "application/javascript"):
         content_type = "text/javascript; charset=utf-8"
     with open(full, "rb") as fh:
-        return reply("200 OK", fh.read(), content_type)
+        data = fh.read()
+    if full == os.path.join(STATIC, "index.html"):
+        data = stamp_version(data.decode("utf-8")).encode("utf-8")   # the version in the header
+    return reply("200 OK", data, content_type)
 
 
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):

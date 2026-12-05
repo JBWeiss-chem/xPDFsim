@@ -1,7 +1,7 @@
 xPDFsim documentation
 =====================
 
-Welcome to the xPDFsim documentation. This code allows you to simply generate X-ray and neutron pair distribution functions (PDFs) based on cif files.
+Welcome to the xPDFsim documentation. This code allows you to simply generate X-ray, neutron and electron pair distribution functions (PDFs) based on cif files.
 
 .. figure:: gui_highlight.gif
    :width: 100 %
@@ -12,7 +12,7 @@ Features
 ########
 
 * Simulation of :math:`R(r)`, :math:`\rho(r)`, :math:`g(r)`, :math:`G_\mathrm{K}(r)`, :math:`G(r)`, :math:`D(r)`, :math:`T(r)` and :math:`N(r)`, defined as in Peterson *et al.* (2021)
-* X-ray and neutron PDFs, with all element-element partial PDFs
+* X-ray, neutron and electron PDFs, with all element-element partial PDFs
 * Graphical user interface in the browser with a 3D structure viewer and interactive graphs
 * Highlighting of the atom pairs that contribute most to a region of the PDF, with their share of it
 * Export of the simulated PDFs to a csv file

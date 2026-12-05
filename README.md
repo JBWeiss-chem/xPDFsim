@@ -1,6 +1,6 @@
 # xPDFsim
 
-Simulation of X-ray and neutron pair distribution functions (PDFs) from CIF files, with an interactive
+Simulation of X-ray, neutron and electron pair distribution functions (PDFs) from CIF files, with an interactive
 graphical user interface in the browser. Read the documentation [here](https://xpdfsim.readthedocs.io/en/latest/).
 
 ![Basic usage of the graphical user interface of xPDFsim](https://raw.githubusercontent.com/JBWeiss-chem/xPDFsim/main/docs/gui_highlight.gif)
@@ -8,10 +8,12 @@ graphical user interface in the browser. Read the documentation [here](https://x
 ## Features
 
 - Simulation of R(r), ρ(r), g(r), G<sub>K</sub>(r), G(r), D(r), T(r) and N(r), defined as in Peterson *et al.* [(2021)](https://doi.org/10.1107/S1600576720015630)
-- X-ray and neutron PDFs, with all element-element partial PDFs
+- X-ray, neutron and electron PDFs, with all element-element partial PDFs
+- Peak widths from the displacement parameters of the CIF, with optional correlated motion of bonded atoms and r dependence
 - Graphical user interface in the browser with a 3D structure viewer and interactive graphs
 - Highlighting of the atom pairs that contribute most to a region of the PDF, with their share of it
 - Export of the simulated PDFs to a CSV file
+- A methods section for your paper with all parameters, the xPDFsim version and the references
 
 **Try it in the browser:** https://jbweiss-chem.github.io/xPDFsim/ (nothing to install; the calculations
 run on your computer, structures are not uploaded). The installed version is faster, works offline and

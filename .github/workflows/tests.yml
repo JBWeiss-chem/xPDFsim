@@ -1,7 +1,8 @@
 name: tests
 
 # Runs the unit tests (tests/) on every push and pull request, with the oldest and the newest
-# supported Python version.
+# supported Python version. Python 3.9 has no builds for the newest Ubuntu (ubuntu-latest): its job
+# runs on Ubuntu 24.04.
 on:
   push:
   pull_request:
@@ -11,10 +12,15 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false             # a failing version does not cancel the others
       matrix:
-        python-version: ["3.9", "3.13"]
+        include:
+          - python-version: "3.9"
+            os: ubuntu-24.04
+          - python-version: "3.13"
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

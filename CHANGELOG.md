@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.2.1
+
+### New
+
+- Peak widths from the displacement parameters of the CIF (`--broadening adp`; GUI box 3; the constant σ stays the default as the simplest and most robust model):
+  every pair gets the width σ² = u·(U_i + U_j)·u along its direction, from anisotropic U_ij, B_ij or β_ij
+  or isotropic U_iso/B_iso, transformed with the symmetry operations. Sites without displacement
+  parameters count with U = σ²/2; the GUI and the command line show a note naming them, and a warning
+  when the file has none. Tensors that are not positive definite are rejected with a warning (e.g. the
+  misordered U_ij of COD 9015662, rutile). `--broadening constant` keeps the previous constant σ.
+- Correlated motion of bonded atoms (`--bond-corr`, GUI box 3, *bonds* ρ₁–₃): the widths of the atoms 1, 2
+  and 3 bonds apart (bonds as in the viewer, through the periodic bond network) are σ² = σ'²(1 − ρ_n). This
+  sharpens the peaks of bonded atoms in rigid groups, e.g. organic linkers in frameworks with large
+  displacement parameters, which δ1/δ2 cannot without making the shortest widths zero.
+- r-dependent widths of Jeong *et al.* (as in PDFgui): correlated motion of near neighbours (`--delta1`,
+  `--delta2`) and the Q resolution (`--qbroad`), σ² → σ²(1 − δ1/r − δ2/r² + Q_broad² r²); in the GUI
+  applied instantly. Where the factor reaches 0, the peaks get the smallest width, 0.02 Å (the output
+  grid), and the command line and the GUI warn.
+- Electron PDFs (`--radiation electron`, GUI box 3) in the kinematical approximation, with the electron
+  form factors f_e(Q) of Lobato & Van Dyck, Acta Cryst. A70, 636 (2014), and their Q dependence treated
+  exactly as for X-rays (or the constant f_e(0)). The Mott–Bethe formula applied to the X-ray fits was
+  not used: it diverges at low Q and is up to 5 % off below Q = 1 Å⁻¹. As f_e is about 1 Å, ⟨b⟩² of
+  electrons is in Å² (10⁸ barn), and D(r), G_K(r) and T(r) in Å² Å⁻² and Å² instead of barn Å⁻² and barn.
+- Exact X-ray PDFs with Q-dependent atomic form factors (form factors of Waasmaier & Kirfel, Acta
+  Cryst. A51, 416 (1995); exact method of Masson & Thomas, J. Appl. Cryst. 46, 461 (2013)): every
+  partial is convolved with the Fourier transform of the Q dependence of its weight up to Q max
+  (`--qmax`, default 25 Å⁻¹). This is now the default for X-rays; the previous constant f = Z (b = Z rₑ) can be chosen
+  instead (`--form-factors constant`, GUI box 3). With heavy and light atoms, the weights change a lot.
+  In the GUI, the form-factor choice is greyed out for the neutron functions. Without termination, h(Q)
+  stays at h(Q max) beyond Q max (continuing it periodically, eq. 15a of Masson & Thomas, is exact only
+  for terminated partials and adds combs of ghost peaks to narrow peaks).
+- Termination ripples of the Fourier transform at Q max, for all radiations (`--termination`).
+
+### Changed (GUI)
+
+- The PDF options are boxes that open and close (Convention, Curves, Broadening, Reciprocal space,
+  Highlighting; Convention is open at the start), and the r range is set above the plot.
+- *Save methods section* (box 2): a text file with a methods paragraph for a paper with every parameter
+  of the PDF on screen, the xPDFsim version, the references (xPDFsim through its Zenodo DOI) and the
+  equivalent command line. `xPDFsim -V` prints the version, and the GUI shows it in its header.
+- Highlighting: if no distance reaches the minimum share, the strongest ones (at least half the share of
+  the strongest, at most four) are shown with a note instead of nothing, e.g. the four Zn–Zn distances
+  (5.75–6.12 Å) that make up the broad peak at 6 Å of ZIF-62 with its displacement parameters.
+
+### Fixed
+
+- `-p N_r` with broadening on the command line stopped with a KeyError.
+
 ## 0.2.0
 
 ### New

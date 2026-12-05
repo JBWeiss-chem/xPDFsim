@@ -4,11 +4,14 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const $ = (id) => document.getElementById(id);
 // opened structures; every entry keeps its CIF text, structure and calculated histograms
 const S = {
-  entries: [], active: null, conv: 'G', rad: 'xray', sigma: 0.1, showHist: false, hl: null, hlWidth: 0.1, hlMin: 0.1, hlRod: 0.2, hlDim: 0.38, hlGroup: 0.03, dragMode: 'zoom', seen: new Set(),
-  hiddenBy: { xray: new Set(), neutron: new Set() },
+  entries: [], active: null, conv: 'G', rad: 'xray', sigma: 0.1, bmode: 'constant', d1: 0, d2: 0, qb: 0, bc: [0, 0, 0], showHist: false, ff: true, term: false, qmax: 25, hl: null, hlWidth: 0.1, hlMin: 0.1, hlRod: 0.2, hlDim: 0.38, hlGroup: 0.03, dragMode: 'zoom', seen: new Set(),
+  hiddenBy: { xray: new Set(), neutron: new Set(), electron: new Set() },
   showRef: false, xr: null, sc: [1, 1, 1],
 };
-// curves hidden in the plot, kept separately for X-rays and neutrons
+// the version of xPDFsim, written into the page by the server or the static build (version.stamp_version)
+S.version = document.documentElement.dataset.version;
+if (S.version) $('version').textContent = `v${S.version}`;
+// curves hidden in the plot, kept separately for X-rays, neutrons and electrons
 Object.defineProperty(S, 'hidden', { get: () => S.hiddenBy[S.rad] });
 let nextId = 1;
 const PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1',
@@ -22,8 +25,8 @@ const barOpacity = (c) => (c.total ? 0.22 : 0.55);
 
 // Real-space functions of Peterson, Olds, McDonnell & Page, J. Appl. Cryst. 54, 317 (2021), Table 4,
 // with the corrigendum by Peterson & Keen, J. Appl. Cryst. 54, 1542 (2021). All are derived from the
-// weighted radial distribution function R(r); b = Z·rₑ (X-ray scattering length at Q = 0) and
-// ⟨b⟩² is in barn. Every function except N(r) is linear in R(r): X(r) = a(r)·R(r) + c(r)·W, where
+// weighted radial distribution function R(r); ⟨b⟩² is the value at Q = 0, in barn for X-rays (b = Z·rₑ)
+// and neutrons, in Å² for electrons (b = f_e(0) in Å; 1 Å² = 10⁸ barn). Every function except N(r) is linear in R(r): X(r) = a(r)·R(r) + c(r)·W, where
 // W = 1 for the total and the Faber–Ziman weight of the pair for a partial (Appendices A1 and F).
 // 'lim' gives the low-r and high-r limits of Table 4.
 const PI4 = 4 * Math.PI;
@@ -36,17 +39,17 @@ const CONV = {
   },
   rho: {
     name: 'ρ(r)', file: 'rho_r', unit: 'Å⁻³', legend: 'right',
-    terms: (r) => [1 / (PI4 * r * r), 0], lim: (r, rho) => [0, rho],
+    terms: (r) => [1 / (PI4 * r * r), 0], lim: (r, rho) => [0, rho], inv2: true,
     formula: '<var>ρ</var>(<var>r</var>) = <var>R</var>(<var>r</var>) / 4π<var>r</var>²', eq: 'eq. 16', note: 'density function',
   },
   g: {
     name: 'g(r)', file: 'g_r', unit: '', legend: 'right',
-    terms: (r, rho) => [1 / (PI4 * rho * r * r), 0], lim: () => [0, 1],
+    terms: (r, rho) => [1 / (PI4 * rho * r * r), 0], lim: () => [0, 1], inv2: true,
     formula: '<var>g</var>(<var>r</var>) = <var>ρ</var>(<var>r</var>)/<var>ρ</var>₀ = <var>R</var>(<var>r</var>) / 4π<var>ρ</var>₀<var>r</var>²', eq: 'eq. 22', note: 'pair distribution function (recommended)',
   },
   GK: {
     name: 'G_K(r)', file: 'GK_r', unit: 'barn', legend: 'right',
-    terms: (r, rho, b2) => [b2 / (PI4 * rho * r * r), -b2], lim: (r, rho, b2) => [-b2, 0],
+    terms: (r, rho, b2) => [b2 / (PI4 * rho * r * r), -b2], lim: (r, rho, b2) => [-b2, 0], inv2: true,
     formula: '<var>G</var><sub>K</sub>(<var>r</var>) = ⟨<var>b</var>⟩² [<var>g</var>(<var>r</var>) − 1]', eq: 'eq. 26', note: 'total radial distribution function (Keen 2001)',
   },
   G: {
@@ -121,8 +124,9 @@ async function loadText(file, text, name = file.replace(/\.cif$/i, '')) {
   renderEntries();
   try {
     const r = await api('/api/load', { text, ...calcSettings() });
+    if (r.version) { S.version = r.version; S.citation = r.citation; }
     const added = r.structures.map((s) => ({
-      id: nextId++, file, text, block: s.block, name: r.structures.length > 1 ? s.name : name,
+      id: nextId++, file, text, block: s.block, blockName: s.name, name: r.structures.length > 1 ? s.name : name,
       st: s.structure, pdf: s.pdf, warnings: r.warnings, deut: s.pdf.neutron.d_natural ?? D_NATURAL,
     }));
     S.entries.splice(S.entries.indexOf(placeholder), 1, ...added);
@@ -154,7 +158,7 @@ function activate(entry) {
   if (entry) Object.keys(entry.pdf.partials).forEach((l) => {
     if (S.seen.has(l)) return;
     S.seen.add(l);
-    if (l.split('-').some((el) => el === 'H' || el === 'D')) S.hiddenBy.xray.add(l);
+    if (l.split('-').some((el) => el === 'H' || el === 'D')) { S.hiddenBy.xray.add(l); S.hiddenBy.electron.add(l); }
   });
   renderEntries();
   renderStructInfo();
@@ -228,6 +232,12 @@ function renderStructInfo() {
     <span>α, β, γ</span><span class="num">${st.angles.map((v) => f(v, 2)).join(', ')}°</span>
     <span>volume</span><span class="num">${f(st.volume, 1)} Å³</span>
     <span>sites</span><span class="num">${st.atoms.length} in the cell${st.ordered ? '' : ', <b>disordered</b>'}</span>
+    <span>displacement</span><span>${(() => {
+      const { parts, missing } = adpText(st.adp);
+      if (!st.adp.none) return `${parts.join(', ')} (all sites)`;
+      if (st.adp.none === st.adp.sites) return '<b>no displacement parameters</b> (constant σ)';
+      return `${parts.join(', ')}; <b>none for ${missing}</b>`;
+    })()}</span>
     ${e.source ? `<span>source</span><span>COD ${esc(e.source.cod)}; ${esc(e.source.reference)}
       (<a href="https://doi.org/${encodeURI(e.source.doi)}" target="_blank" rel="noopener">doi</a>)${e.source.note ? `; ${esc(e.source.note)}` : ''}</span>` : ''}
   </div>`;
@@ -282,8 +292,13 @@ $('calc').onclick = async () => {
 // (percentage of D among the H atoms): linear from natural H (with its natural D content) to D.
 const D_NATURAL = 0.015;
 const hasHydrogen = (e) => !!(e && e.pdf.neutron.fraction && e.pdf.neutron.fraction.H > 0);
+// Electrons: b = f_e(0) = 2 Σ aᵢ of the form factor of Lobato & Van Dyck, in Å, so ⟨b⟩² is in Å²
+// (10⁸ barn): in barn, D(r), G_K(r) and T(r) of electrons would be of the order of 10⁹.
+// The functions in barn are then given in Å² instead.
+const unitOf = (conv, rad) => (rad === 'electron' ? conv.unit.replace('barn', 'Å²') : conv.unit);
 function radiationWeights(entry, rad) {
   const pdf = entry.pdf;
+  if (rad === 'electron') return electronWeights(pdf);
   if (rad !== 'neutron') return { weights: pdf.weights, mean_b2: pdf.mean_b2, scale: () => 1 };
   const n = pdf.neutron;
   if (n.error) return { error: n.error };
@@ -298,6 +313,19 @@ function radiationWeights(entry, rad) {
     weights[l] = { bb, W: (e1 === e2 ? 1 : 2) * n.fraction[e1] * n.fraction[e2] * bb };
   });
   return { weights, mean_b2: meanB * meanB / 100, meanB, bH: b.H || 0, scale: (l) => weights[l].bb / pdf.weights[l].bb };
+}
+function electronWeights(pdf) {
+  const E = pdf.electron;
+  if (E.error) return { error: E.error };
+  const b = Object.fromEntries(Object.entries(E.f).map(([el, [a]]) => [el, 2 * a.reduce((s, x) => s + x, 0)]));
+  const meanB = Object.entries(E.fraction).reduce((sum, [el, c]) => sum + c * b[el], 0);
+  const weights = {};
+  Object.keys(pdf.weights).forEach((l) => {
+    const [e1, e2] = l.split('-');
+    const bb = b[e1] * b[e2] / (meanB * meanB);
+    weights[l] = { bb, W: (e1 === e2 ? 1 : 2) * E.fraction[e1] * E.fraction[e2] * bb };
+  });
+  return { weights, mean_b2: meanB * meanB, meanB, scale: (l) => weights[l].bb / pdf.weights[l].bb };
 }
 function transform(entry, conv, rad) {
   const pdf = entry.pdf, n = pdf.n, rho = pdf.rho;
@@ -323,6 +351,63 @@ function transform(entry, conv, rad) {
   return { r, curves };
 }
 
+// ------------------------------------------------------------------ widths of the pairs
+// With displacement parameters (ADPs) in the CIF, every pair has its own width: σ² = msd·c(r), with the
+// mean-square displacement msd = u·Uᵢ·u + u·Uⱼ·u of both sites along the pair (uncorrelated motion)
+// and c(r) = 1 − δ₁/r − δ₂/r² + Q_broad²r² (correlated motion of near neighbours, noise at high Q;
+// PDFgui and diffpy.srreal, JeongPeakWidth). Sites without ADPs count with U = σ²/2, so that a pair
+// of two of them has the width σ. The server sends the histograms split into cells of similar msd
+// (pdf.gen_R_r(cells=True)); without ADPs, every bin is one cell of two sites without them.
+const QBROAD_MAX = 0.05, SIGMA_MIN = 0.02;    // 1/Å (server.QBROAD_MAX), Å (pdf.SIGMA_MIN, the output grid)
+const widthFactor = (r) => (r > 0 ? Math.max(1 - S.d1 / r - S.d2 / (r * r) + (S.qb * r) ** 2, 0) : 0);
+// The pairs up to 3 bonds apart (nb = 1, 2, 3; bonds as in the viewer) move together: their msd is
+// multiplied by 1 − ρ_nb (pdf.bond_factor()).
+const bondFactor = (nb) => (nb ? 1 - (S.bc[nb - 1] || 0) : 1);
+const peakWidth = (m, k, r, nb = 0) => Math.sqrt(Math.max((m + k * S.sigma * S.sigma / 2) * bondFactor(nb) * widthFactor(r), SIGMA_MIN * SIGMA_MIN));
+const hasAdp = (entry) => !!(entry && entry.pdf.cells && (entry.pdf.adp ?? true));
+const useAdp = (entry) => S.bmode === 'adp' && hasAdp(entry);
+const bonded = () => S.bc.some((v) => v > 0);
+const widthMode = (entry) => !S.showHist && (useAdp(entry) || bonded() || S.d1 !== 0 || S.d2 !== 0 || S.qb !== 0);
+// the cells of the server (bin, msd, sites without displacement parameters, bonds); with the constant
+// σ every pair counts as two sites without displacement parameters
+const constCells = new WeakMap();
+function pairCells(entry) {
+  const pdf = entry.pdf;
+  if (useAdp(entry)) return pdf.cells;
+  let c = constCells.get(pdf);
+  if (!c) {
+    c = pdf.cells
+      ? Object.fromEntries(Object.entries(pdf.cells).map(([l, cl]) => [l, { ...cl, m: cl.b.map(() => 0), k: cl.b.map(() => 2) }]))
+      : Object.fromEntries(Object.entries(pdf.partials).map(([l, y]) => {
+        const b = [], w = [];
+        y.forEach((v, k) => { if (v !== 0) { b.push(k); w.push(v); } });
+        return [l, { b, m: b.map(() => 0), k: b.map(() => 2), w }];
+      }));
+    constCells.set(pdf, c);
+  }
+  return c;
+}
+// largest msd of the cells (for the reach of the Gaussians)
+const mMax = (entry) => Object.values(pairCells(entry)).reduce((a, c) => c.m.reduce((b, v) => Math.max(b, v), a), 0);
+// sum of the Gaussians of one pair's cells on the grid i·h (i < n); factor(r) multiplies the area of a
+// cell at r; odd: every peak at r also gives a negative one at −r (G(r) extended to r < 0)
+function broadenCells(pdf, c, n, h, factor, odd) {
+  const out = new Float64Array(n), root = Math.sqrt(2 * Math.PI);
+  const add = (r, a, s) => {
+    const i0 = Math.max(0, Math.ceil((r - 6 * s) / h)), i1 = Math.min(n - 1, Math.floor((r + 6 * s) / h));
+    const inv = 1 / (2 * s * s), amp = a / (s * root);
+    for (let i = i0; i <= i1; i++) { const d = i * h - r; out[i] += amp * Math.exp(-d * d * inv); }
+  };
+  for (let q = 0; q < c.b.length; q++) {
+    const r = pdf.r0 + c.b[q] * pdf.dr, a = c.w[q] * pdf.dr * factor(r);
+    if (!a) continue;
+    const s = peakWidth(c.m[q], c.k[q], r, c.nb ? c.nb[q] : 0);
+    add(r, a, s);
+    if (odd && r < 6 * s) add(-r, -a, s);
+  }
+  return out;
+}
+
 function broaden(r0, dr, y, xs, sigma) {
   // sum of Gaussians centred at every bin (truncated at 6σ, where they are < 1e-7 of their peak)
   const out = new Float64Array(xs.length);
@@ -334,6 +419,152 @@ function broaden(r0, dr, y, xs, sigma) {
     for (let k = k0; k <= k1; k++) { const d = x - (r0 + k * dr); s += y[k] * Math.exp(-d * d * inv); }
     out[i] = s * norm;
   }
+  return out;
+}
+
+// ------------------------------------------------------------------ reciprocal space
+// X-ray and electron form factors f(Q) (default) and termination ripples at Q max (as pdf.q_broaden() of the
+// command line tool). The peaks of G(r) of every partial, extended to r < 0 as an odd function, are
+// multiplied in reciprocal space with h(Q)·exp(−σ²Q²/2) up to Q max, where h(Q) is the Q dependence
+// of the pair weight relative to Q = 0: [fᵢfⱼ/⟨f⟩²]/[fᵢ(0)fⱼ(0)/⟨f(0)⟩²] (method of Masson & Thomas,
+// J. Appl. Cryst. 46, 461 (2013), eqs. 4, 10, 11, where f(0) = Z; the fits give f(0) only to 0.04).
+// The form factors are those of Waasmaier & Kirfel (X-rays) and Lobato & Van Dyck (electrons). Without termination, h(Q) stays at h(Q max) beyond Q max (pdf.q_broaden():
+// continuing it periodically, eq. 15a of Masson & Thomas, adds combs of ghosts to narrow peaks). The histogram layer keeps the weights at Q = 0.
+const Q_MAX_FIT = 24 * Math.PI;           // Å⁻¹, range of the form factors (sinθ/λ ≤ 6 Å⁻¹)
+// X-rays and electrons have form factors; elements without them (beyond Cf or Lr) use f(0)
+const useFormFactors = (entry, rad) => S.ff && rad !== 'neutron' && !entry.pdf[rad].error;
+const qMode = (entry, rad, conv) => !CONV[conv].totalOnly && (S.term || useFormFactors(entry, rad));
+// in-place radix-2 FFT of (re, im); the inverse lacks the factor 1/n
+function fft(re, im, inverse) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (inverse ? 2 : -2) * Math.PI / len, half = len >> 1;
+    const cs = new Float64Array(half), sn = new Float64Array(half);
+    for (let k = 0; k < half; k++) { cs[k] = Math.cos(ang * k); sn[k] = Math.sin(ang * k); }
+    for (let i = 0; i < n; i += len) {
+      for (let k = 0; k < half; k++) {
+        const a = i + k, b = a + half;
+        const tr = re[b] * cs[k] - im[b] * sn[k], ti = re[b] * sn[k] + im[b] * cs[k];
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+  }
+}
+// Fourier transforms of the odd-extended G(r) peaks (R(r)/r) of the X-ray partials on a grid of dr/2
+// (the bin centres are odd multiples of it), 4 times as long as the histograms so that wrapped-around
+// tails stay small; kept per calculated PDF, as they depend on nothing else
+const qCache = new WeakMap();
+function peakSpectra(pdf) {
+  let c = qCache.get(pdf);
+  if (c) return c;
+  const tau = pdf.dr / 2, n = pdf.n;
+  const idx = Array.from({ length: n }, (_, k) => Math.round((pdf.r0 + k * pdf.dr) / tau));
+  let size = 2;
+  while (size < 4 * (idx[n - 1] + 1)) size <<= 1;
+  const spectra = {};
+  Object.entries(pdf.partials).forEach(([l, y]) => {
+    const re = new Float64Array(size), im = new Float64Array(size);
+    for (let k = 0; k < n; k++) {
+      const v = y[k] / (pdf.r0 + k * pdf.dr) * pdf.dr;
+      re[idx[k]] = v; re[size - idx[k]] = -v;
+    }
+    fft(re, im, false);
+    spectra[l] = { re, im };
+  });
+  c = { tau, size, spectra };
+  qCache.set(pdf, c);
+  return c;
+}
+// X-rays: f(Q) of Waasmaier & Kirfel (1995): Σ aᵢ exp(−bᵢs²) + c with s = Q/4π
+function formFactor([a, b, c], q) {
+  const s2 = (q / PI4) ** 2;
+  let f = c;
+  for (let i = 0; i < 5; i++) f += a[i] * Math.exp(-b[i] * s2);
+  return f;
+}
+// electrons: f_e(Q) of Lobato & Van Dyck (2014): Σ aᵢ (2 + bᵢg²)/(1 + bᵢg²)² with g = Q/2π
+function electronFormFactor([a, b], q) {
+  const g2 = (q / (2 * Math.PI)) ** 2;
+  let f = 0;
+  for (let i = 0; i < 5; i++) { const t = 1 + b[i] * g2; f += a[i] * (1 + t) / (t * t); }
+  return f;
+}
+// h(Q) of every pair on the values Q (pdf.form_factor_ratios())
+function formFactorRatios(pdf, Q, rad) {
+  const X = pdf[rad], els = Object.keys(X.fraction), ff = rad === 'electron' ? electronFormFactor : formFactor;
+  const f = Object.fromEntries(els.map((el) => [el, Float64Array.from(Q, (q) => ff(X.f[el], q))]));
+  // f(0) instead of Z (the fits deviate from Z by up to 0.04), so that h(0) = 1 exactly
+  const f0 = Object.fromEntries(els.map((el) => [el, ff(X.f[el], 0)]));
+  const meanZ = els.reduce((sum, el) => sum + X.fraction[el] * f0[el], 0);
+  const meanF = Float64Array.from(Q, (_, k) => els.reduce((sum, el) => sum + X.fraction[el] * f[el][k], 0));
+  return Object.fromEntries(Object.keys(pdf.partials).map((l) => {
+    const [e1, e2] = l.split('-'), zz = f0[e1] * f0[e2];
+    return [l, Float64Array.from(Q, (_, k) => f[e1][k] * f[e2][k] / zz * (meanZ / meanF[k]) ** 2)];
+  }));
+}
+// means of h(Q) over [0, Q max]: the factors of the pair weights in the highlighted shares
+// (a(0)/W of Masson & Thomas, eq. 19), null without form factors
+function meanRatios(entry, rad) {
+  if (!useFormFactors(entry, rad)) return null;
+  const n = 2001, Q = Float64Array.from({ length: n }, (_, k) => k * S.qmax / (n - 1));
+  const h = formFactorRatios(entry.pdf, Q, rad);
+  return Object.fromEntries(Object.entries(h).map(([l, y]) => [l, (y.reduce((a, v) => a + v, 0) - (y[0] + y[n - 1]) / 2) / (n - 1)]));
+}
+// With widths per pair (widthMode), the G(r) peaks are broadened in real space first (odd in r) and
+// then transformed; h(Q) and the cut at Q max act on them as on the Gaussians (pdf.q_broaden_widths()).
+// Kept per calculated PDF for the current widths.
+const wCache = new WeakMap();
+function widthSpectra(entry) {
+  const pdf = entry.pdf, key = `${useAdp(entry)}/${S.sigma}/${S.bc}/${S.d1}/${S.d2}/${S.qb}`;
+  let c = wCache.get(pdf);
+  if (c && c.key === key) return c;
+  const cells = pairCells(entry), tau = pdf.dr / 2;
+  const rEnd = pdf.r0 + (pdf.n - 1) * pdf.dr;
+  const n = Math.ceil((rEnd + 6 * Math.sqrt((mMax(entry) + S.sigma * S.sigma) * Math.max(1, widthFactor(rEnd)))) / tau) + 1;
+  let size = 2;
+  while (size < 4 * n) size <<= 1;
+  const spectra = {};
+  Object.entries(cells).forEach(([l, cl]) => {
+    const f = broadenCells(pdf, cl, n, tau, (r) => 1 / r, true);
+    const re = new Float64Array(size), im = new Float64Array(size);
+    for (let k = 0; k < n; k++) { re[k] = f[k]; if (k) re[size - k] = -f[k]; }
+    fft(re, im, false);
+    spectra[l] = { re, im };
+  });
+  c = { key, tau, size, spectra, density: true };
+  wCache.set(pdf, c);
+  return c;
+}
+// broadened G(r) peaks of the partials (with the weights of the radiation) on the grid x
+function qBroaden(entry, rad, x) {
+  const pdf = entry.pdf, wm = widthMode(entry);
+  const { tau, size, spectra } = wm ? widthSpectra(entry) : peakSpectra(pdf), half = size / 2;
+  const { scale } = radiationWeights(entry, rad);
+  const qmax = S.qmax, sigma = wm ? 0 : S.sigma;
+  const Q = Float64Array.from({ length: half + 1 }, (_, k) => 2 * Math.PI * k / (size * tau));
+  // h(Q) only on [0, Q max]: cut off there, or constant beyond
+  const folded = Q.map((q) => Math.min(q, qmax));
+  // the spectra of the widths are of densities, those of the peaks of areas (per bin)
+  const base = Q.map((q) => (S.term && q > qmax ? 0 : Math.exp(-0.5 * (sigma * q) ** 2) / (wm ? 1 : tau) / size));
+  const h = useFormFactors(entry, rad) ? formFactorRatios(pdf, folded, rad) : null;
+  const out = {};
+  Object.keys(pdf.partials).forEach((l) => {
+    const { re: sre, im: sim } = spectra[l], f = scale(l), hl = h && h[l];
+    const re = new Float64Array(size), im = new Float64Array(size);
+    for (let k = 0; k < size; k++) {
+      const q = k <= half ? k : size - k;
+      const H = base[q] * (hl ? hl[q] : 1) * f;
+      re[k] = sre[k] * H; im[k] = sim[k] * H;
+    }
+    fft(re, im, true);
+    out[l] = x.map((v) => { const j = v / tau, j0 = Math.floor(j), t = j - j0; return re[j0] * (1 - t) + re[j0 + 1] * t; });
+  });
   return out;
 }
 
@@ -350,14 +581,55 @@ function computeCurves(entry, conv, rad) {
   const mean_b2 = radiationWeights(entry, rad).mean_b2;
   const terms = CONV[conv].terms;
   const base = (v, c) => (terms ? terms(v, pdf.rho, mean_b2)[1] * c.W : 0);
-  const broad = curves.map((c) => {
-    const peaks = Float64Array.from(c.y, (v, k) => v - base(r[k], c));
-    return { ...c, y: broaden(pdf.r0, pdf.dr, peaks, x, S.sigma).map((v, i) => v + base(x[i], c)) };
-  });
+  let broad;
+  const qm = qMode(entry, rad, conv);
+  if (qm) {
+    // reciprocal space: peaks of G(r), converted with m(r) = a(r)·r; they are odd in r, so at r = 0
+    // only the functions with a(r) ~ 1/r² have a finite limit (taken from the next point)
+    const peaks = qBroaden(entry, rad, x), labels = Object.keys(peaks);
+    const m = (v) => terms(v, pdf.rho, mean_b2)[0] * v;
+    const sumOf = (i) => labels.reduce((sum, l) => sum + peaks[l][i], 0);
+    broad = curves.map((c) => {
+      const s = (i) => (c.total ? sumOf(i) : peaks[c.label][i]);
+      const y = Float64Array.from(x, (v, i) => (i === 0 ? (CONV[conv].inv2 ? m(x[1]) * s(1) : 0) : m(v) * s(i)) + base(v, c));
+      return { ...c, y };
+    });
+  } else if (widthMode(entry)) {
+    // a width per pair: every cell is broadened with its own Gaussian (pdf.width_broaden())
+    const cells = pairCells(entry), { scale } = radiationWeights(entry, rad);
+    if (CONV[conv].totalOnly) {
+      // N(r): integral of the broadened unweighted RDF(r)
+      const rdf = new Float64Array(x.length);
+      Object.entries(cells).forEach(([l, cl]) => {
+        broadenCells(pdf, cl, x.length, OUT_STEP, () => 1 / pdf.weights[l].bb, false).forEach((v, i) => { rdf[i] += v; });
+      });
+      let sum = 0;
+      const N = Float64Array.from(rdf, (v, i) => (i ? (sum += (v + rdf[i - 1]) / 2 * OUT_STEP) : 0));
+      broad = curves.map((c) => ({ ...c, y: N }));
+    } else {
+      const a = (v) => terms(v, pdf.rho, mean_b2)[0];
+      const peaks = Object.fromEntries(Object.entries(cells).map(([l, cl]) => {
+        const f = scale(l);
+        return [l, broadenCells(pdf, cl, x.length, OUT_STEP, (v) => a(v) * f, false)];
+      }));
+      broad = curves.map((c) => {
+        const y = c.total ? new Float64Array(x.length) : peaks[c.label];
+        if (c.total) Object.values(peaks).forEach((p) => p.forEach((v, i) => { y[i] += v; }));
+        return { ...c, y: Float64Array.from(y, (v, i) => v + base(x[i], c)) };
+      });
+    }
+  } else {
+    broad = curves.map((c) => {
+      const peaks = Float64Array.from(c.y, (v, k) => v - base(r[k], c));
+      return { ...c, y: broaden(pdf.r0, pdf.dr, peaks, x, S.sigma).map((v, i) => v + base(x[i], c)) };
+    });
+  }
   // low-r and high-r limits (Table 4), drawn as dashed asymptotes
   const lims = Array.from(x, (v) => CONV[conv].lim(v, pdf.rho, mean_b2));
   const refs = [0, 1].map((k) => Float64Array.from(lims, (l) => l[k]));
-  return { conv, rad, x, curves: broad, hx, hist, dr: pdf.dr, refs, rMax: pdf.r_max };
+  const q = qm ? { ff: useFormFactors(entry, rad), term: S.term, qmax: S.qmax } : null;
+  const w = { adp: useAdp(entry), bc: bonded() ? [...S.bc] : null, d1: S.d1, d2: S.d2, qb: S.qb };
+  return { conv, rad, x, curves: broad, hx, hist, dr: pdf.dr, refs, rMax: pdf.r_max, q, w };
 }
 
 // ------------------------------------------------------------------ chart
@@ -369,16 +641,28 @@ let plot = null;           // geometry of the last drawn chart (for mouse intera
 function updatePdf(animate) {
   const e = S.active;
   // neutron functions need tabulated scattering lengths for all elements and ⟨b⟩ ≠ 0
-  const nError = e && radiationWeights(e, 'neutron').error;
-  document.querySelectorAll('[data-rad="neutron"]').forEach((b) => { b.disabled = !!nError; b.title = nError || ''; });
-  if (nError && S.rad === 'neutron') S.rad = 'xray';
+  ['neutron', 'electron'].forEach((rad) => {
+    const err = e && radiationWeights(e, rad).error;
+    document.querySelectorAll(`[data-rad="${rad}"]`).forEach((b) => { b.disabled = !!err; b.title = err || ''; });
+    if (err && S.rad === rad) S.rad = 'xray';
+  });
   const cv = CONV[S.conv];
-  const radNote = S.rad === 'neutron'
+  // the form factors come from one source, the exact treatment of their Q dependence from Masson & Thomas
+  const fqNote = (src) => `form factors of ${src}; Q dependence of the pair weights included exactly up to <var>Q</var><sub>max</sub> = ${S.qmax} Å⁻¹ (method of Masson &amp; Thomas 2013)`;
+  const radNote = S.rad === 'electron'
+    ? (e && useFormFactors(e, 'electron') && !CONV[S.conv].totalOnly
+      ? `electron: <var>b</var> = <var>f</var><sub>e</sub>(<var>Q</var>), ${fqNote('Lobato &amp; Van Dyck 2014')}; kinematical; ⟨<var>b</var>⟩² = ${radiationWeights(e, 'electron').mean_b2.toPrecision(4)} Å² at <var>Q</var> = 0 (non-relativistic)`
+      : `electron: <var>b</var> = <var>f</var><sub>e</sub>(0) of Lobato &amp; Van Dyck 2014; kinematical${e ? `; ⟨<var>b</var>⟩² = ${radiationWeights(e, 'electron').mean_b2.toPrecision(4)} Å² (non-relativistic)` : ''}`)
+      + (S.term && !CONV[S.conv].totalOnly ? `; termination ripples at <var>Q</var><sub>max</sub> = ${S.qmax} Å⁻¹` : '')
+    : S.rad === 'neutron'
     ? `neutron: <var>b</var> = coherent scattering length${hasHydrogen(e) ? ` (H with ${e.deut} % D)` : ''}${e ? `, ⟨<var>b</var>⟩² = ${radiationWeights(e, 'neutron').mean_b2.toPrecision(4)} barn` : ''}`
-    : `X-ray: <var>b</var> = <var>Z</var>·<var>r</var><sub>e</sub> (<var>Q</var> = 0)${e ? `, ⟨<var>b</var>⟩² = ${e.pdf.mean_b2.toPrecision(4)} barn` : ''}`;
-  $('formula').innerHTML = `${cv.formula}<br><span class="note">${cv.note}; ${cv.eq}${cv.unit ? `; unit: ${cv.unit}` : ''}<br>${radNote}</span>`;
+    : (e && useFormFactors(e, 'xray') && !CONV[S.conv].totalOnly
+      ? `X-ray: <var>b</var> = <var>r</var><sub>e</sub>·<var>f</var>(<var>Q</var>), ${fqNote('Waasmaier &amp; Kirfel 1995')}; ⟨<var>b</var>⟩² = ${e.pdf.mean_b2.toPrecision(4)} barn at <var>Q</var> = 0`
+      : `X-ray: <var>b</var> = <var>Z</var>·<var>r</var><sub>e</sub> (<var>Q</var> = 0)${e ? `, ⟨<var>b</var>⟩² = ${e.pdf.mean_b2.toPrecision(4)} barn` : ''}`)
+    + (S.term && !CONV[S.conv].totalOnly ? `; termination ripples at <var>Q</var><sub>max</sub> = ${S.qmax} Å⁻¹` : '');
+  $('formula').innerHTML = `${cv.formula}<br><span class="note">${cv.note}; ${cv.eq}${cv.unit ? `; unit: ${unitOf(cv, S.rad)}` : ''}<br>${radNote}</span>`;
   document.querySelectorAll('[data-conv]').forEach((b) => b.classList.toggle('on', b.dataset.conv === S.conv && b.dataset.rad === S.rad));
-  $('pdfTitle').innerHTML = e ? `${S.rad === 'neutron' ? 'Neutron' : 'X-ray'} ${nameHtml(cv.name)} of ${esc(e.name)}` : 'Pair distribution function';
+  $('pdfTitle').innerHTML = e ? `${{ xray: 'X-ray', neutron: 'Neutron', electron: 'Electron' }[S.rad]} ${nameHtml(cv.name)} of ${esc(e.name)}` : 'Pair distribution function';
   renderCurveList();
   if (!e) {
     current = shown = null; tween = null;
@@ -484,7 +768,7 @@ function drawChart(data) {
   // axis labels
   const conv = CONV[data.conv];
   svg += `<text x="${(ml + W - mr) / 2}" y="${H - 8}" text-anchor="middle" fill="${INK}" font-size="13"><tspan font-style="italic">r</tspan> (Å)</text>`;
-  const yl = `${nameSvg(conv.name)}${conv.unit ? ` (${conv.unit})` : ''}`;
+  const yl = `${nameSvg(conv.name)}${conv.unit ? ` (${unitOf(conv, data.rad)})` : ''}`;
   svg += `<text transform="translate(16 ${(mt + H - mb) / 2}) rotate(-90)" text-anchor="middle" fill="${INK}" font-size="13">${yl}</text>`;
   // curves: only the points inside the visible range (plus one on each side)
   const visibleRange = (xs) => {
@@ -719,7 +1003,9 @@ $('rFrom').onchange = $('rTo').onchange = () => {
   const a = Math.max(0, +$('rFrom').value), b = Math.min(current.rMax, +$('rTo').value);
   setXRange(b > a ? [a, b] : null);
 };
-$('resetRange').onclick = $('resetZoom').onclick = () => setXRange(null);
+$('resetZoom').onclick = () => setXRange(null);
+// the boxes of the PDF options open and close by their headings; the buttons in a heading do not toggle them
+document.addEventListener('click', (ev) => { if (ev.target.closest('details.sub > summary button')) ev.preventDefault(); }, true);
 
 // ------------------------------------------------------------------ PDF options
 document.querySelectorAll('[data-conv]').forEach((b) => {
@@ -731,8 +1017,9 @@ document.querySelectorAll('[data-conv]').forEach((b) => {
     if (radChanged && S.hl) updateHighlight();    // the shares depend on the scattering lengths
   };
 });
-// the server calculates the histograms 6·SIGMA_MAX beyond r max (server.SIGMA_MAX), so broadening
-// near r max includes the peaks beyond it
+// the server calculates the histograms beyond r max by the reach (6σ) of the broadest peak, for SIGMA_MAX,
+// QBROAD_MAX and the displacement parameters (server.reach()), so broadening near r max includes the
+// peaks beyond it
 const SIGMA_MAX = 0.4;
 function setSigma(v) {
   if (!(v > 0)) return;
@@ -751,6 +1038,38 @@ $('deut').onchange = () => {
   updatePdf(S.rad === 'neutron');
   if (S.hl && S.rad === 'neutron') updateHighlight();
 };
+// form factors, termination ripples and Q max, applied instantly
+// (S.ff changes only with the radio buttons: they show the constant f = Z, without changing S.ff,
+// for structures with elements without form factors)
+function setQ() {
+  S.term = $('termination').checked;
+  const v = +$('qmax').value;
+  if ($('qmax').value !== '' && v > 0 && v <= Q_MAX_FIT) S.qmax = v; else $('qmax').value = S.qmax;
+  updatePdf(false);
+  if (S.hl) updateHighlight();
+}
+['formFactors', 'constantF'].forEach((id) => { $(id).onchange = () => { S.ff = $('formFactors').checked; setQ(); }; });
+$('termination').onchange = setQ;
+$('qmax').onchange = setQ;
+// widths: from the displacement parameters or constant σ; δ₁, δ₂, Q_broad (applied instantly)
+['bAdp', 'bConst'].forEach((id) => { $(id).onchange = () => { S.bmode = $('bAdp').checked ? 'adp' : 'constant'; setWidths(); }; });
+const WIDTH_INPUTS = { delta1: ['d1', 5], delta2: ['d2', 20], qbroad: ['qb', QBROAD_MAX] };
+const BOND_INPUTS = ['bc1', 'bc2', 'bc3'];
+// the correlations as in the file names of the command line tool (trailing zeros left out)
+const bcText = (bc) => { const v = [...bc]; while (v.length && !v[v.length - 1]) v.pop(); return v.join('-'); };
+function setWidths() {
+  Object.entries(WIDTH_INPUTS).forEach(([id, [key, max]]) => {
+    const v = +$(id).value;
+    if ($(id).value !== '' && v >= 0 && v <= max) S[key] = v; else $(id).value = S[key];
+  });
+  BOND_INPUTS.forEach((id, n) => {
+    const v = +$(id).value;
+    if ($(id).value !== '' && v >= 0 && v < 1) S.bc[n] = v; else $(id).value = S.bc[n];
+  });
+  updatePdf(false);
+  if (S.hl) updateHighlight();
+}
+[...Object.keys(WIDTH_INPUTS), ...BOND_INPUTS].forEach((id) => { $(id).onchange = setWidths; });
 $('sigmaRange').oninput = () => setSigma(+$('sigmaRange').value);
 $('sigma').onchange = () => setSigma(+$('sigma').value);
 // broadened function and histogram are exclusive (two radio buttons)
@@ -836,8 +1155,118 @@ function baseName() {
 }
 function fileKey() {
   const e = S.active, deut = current.rad === 'neutron' && hasHydrogen(e) && e.deut !== D_NATURAL ? `_D${e.deut}` : '';
-  return `${CONV[current.conv].file}${current.rad === 'neutron' ? '_neutron' : ''}${deut}`;
+  // as the command line tool: X-rays with f(Q) up to Q max (default) or the constant f = Z
+  const broad = !S.showHist && !CONV[current.conv].totalOnly, q = current.q;
+  const fz = broad && current.rad !== 'neutron' && !(q && q.ff) ? '_constf' : '';
+  const qs = broad && q ? `${q.term ? '_term' : ''}_Qmax${q.qmax}` : '';
+  // widths from the displacement parameters, and their r dependence
+  const w = current.w, ws = S.showHist ? '' : `${w.adp ? '_adp' : ''}${w.bc ? `_bc${bcText(w.bc)}` : ''}${w.d1 ? `_d1${w.d1}` : ''}${w.d2 ? `_d2${w.d2}` : ''}${w.qb ? `_qb${w.qb}` : ''}`;
+  return `${CONV[current.conv].file}${current.rad === 'xray' ? '' : `_${current.rad}`}${deut}${fz}${ws}${qs}`;
 }
+// ------------------------------------------------------------------ methods section
+// A methods paragraph for a paper with every parameter of the PDF on screen, the references in
+// the order cited, and the equivalent command line.
+const REFS = {
+  peterson: 'Peterson, P. F., Olds, D., McDonnell, M. T. & Page, K. Illustrated formalisms for total scattering data: a guide for new practitioners. J. Appl. Cryst. 54, 317–332 (2021). https://doi.org/10.1107/S1600576720015630',
+  petersonKeen: 'Peterson, P. F. & Keen, D. A. Illustrated formalisms for total scattering data: a guide for new practitioners. Corrigendum and addendum. J. Appl. Cryst. 54, 1542–1545 (2021). https://doi.org/10.1107/S1600576721007664',
+  wk: 'Waasmaier, D. & Kirfel, A. New analytical scattering-factor functions for free atoms and ions. Acta Cryst. A51, 416–431 (1995). https://doi.org/10.1107/S0108767394013292',
+  lvd: 'Lobato, I. & Van Dyck, D. An accurate parameterization for scattering factors, electron densities and electrostatic potentials for neutral atoms that obey all physical constraints. Acta Cryst. A70, 636–649 (2014). https://doi.org/10.1107/S205327331401643X',
+  mt: 'Masson, O. & Thomas, P. Exact and explicit expression of the atomic pair distribution function as obtained from X-ray total scattering experiments. J. Appl. Cryst. 46, 461–465 (2013). https://doi.org/10.1107/S0021889812051357',
+  sears: 'Sears, V. F. Neutron scattering lengths and cross sections. Neutron News 3(3), 26–37 (1992). https://doi.org/10.1080/10448639208218770',
+  trueblood: 'Trueblood, K. N. et al. Atomic displacement parameter nomenclature. Acta Cryst. A52, 770–781 (1996). https://doi.org/10.1107/S0108767396005697',
+  jeong03: 'Jeong, I.-K., Heffner, R. H., Graf, M. J. & Billinge, S. J. L. Lattice dynamics and correlated atomic motion from the atomic pair distribution function. Phys. Rev. B 67, 104301 (2003). https://doi.org/10.1103/PhysRevB.67.104301',
+  jeong99: 'Jeong, I.-K., Proffen, Th., Mohiuddin-Jacobs, F. & Billinge, S. J. L. Measuring correlated atomic motion using X-ray diffraction. J. Phys. Chem. A 103, 921–924 (1999). https://doi.org/10.1021/jp9836978',
+  farrow: 'Farrow, C. L. et al. PDFfit2 and PDFgui: computer programs for studying nanostructure in crystals. J. Phys.: Condens. Matter 19, 335219 (2007). https://doi.org/10.1088/0953-8984/19/33/335219',
+  cordero: 'Cordero, B. et al. Covalent radii revisited. Dalton Trans. 2832–2838 (2008). https://doi.org/10.1039/B801115J',
+};
+const FUNCTION_TEXT = {
+  G: 'reduced pair distribution function G(r)',
+  g: 'pair distribution function g(r)',
+  D: 'differential correlation function D(r)',
+  GK: 'total radial distribution function G_K(r)',
+  R: 'radial distribution function R(r)',
+  rho: 'density function ρ(r)',
+  T: 'total correlation function T(r)',
+  N: 'running coordination number N(r)',
+};
+function methodsText() {
+  const e = S.active, pdf = e.pdf, st = e.st, cv = CONV[current.conv], rad = current.rad;
+  const version = S.version || 'unknown', cit = S.citation || { authors: 'Weiß, J.-B.', title: 'xPDFsim', publisher: 'Zenodo', doi: '10.5281/zenodo.17313574', url: 'https://github.com/JBWeiss-chem/xPDFsim' };
+  const refs = [], cite = (...keys) => `[${keys.map((k) => { if (!refs.includes(k)) refs.push(k); return refs.indexOf(k) + 1; }).join(', ')}]`;
+  const num = (v, d = 4) => String(+(+v).toFixed(d));
+  const radName = { xray: 'X-ray', neutron: 'neutron', electron: 'electron' }[rad];
+  const totalOnly = !!cv.totalOnly, broad = !S.showHist, q = current.q, w = current.w;
+  const out = [], software = cite('xpdfsim');      // the software is reference 1
+  // the compound is a placeholder: its name, structure and reference are the author's to give
+  out.push(`The ${totalOnly ? '' : `${radName} `}${FUNCTION_TEXT[current.conv]} of [compound] was simulated with xPDFsim v${version} ${software}.${st.ordered ? '' : ' Partial occupancies were taken into account by weighting every pair with the occupancies of both sites.'}`);
+  out.push(`The distances between all pairs of atoms up to ${num(pdf.r_max)} Å (and beyond, as far as the broadened peaks reach) were sorted into histograms with a bin width of ${num(pdf.dr)} Å, one per element pair, and converted into ${cv.name} following the definitions of Peterson et al. ${cite('peterson', 'petersonKeen')}.`);
+  // weights
+  if (totalOnly) {
+    out.push('N(r) counts the atoms around an average atom and is not weighted by scattering lengths.');
+  } else if (rad === 'neutron') {
+    const d = hasHydrogen(e) ? (e.deut === D_NATURAL ? ' (hydrogen with the natural abundance of deuterium)' : ` (${num(e.deut, 3)} % D among the hydrogen atoms)`) : '';
+    out.push(`The element pairs were weighted with the Faber–Ziman weights of the coherent neutron scattering lengths ${cite('sears')}${d}.`);
+  } else {
+    const ff = broad && q && q.ff, src = rad === 'xray' ? cite('wk') : cite('lvd');
+    const fname = rad === 'xray' ? 'X-ray atomic form factors of Waasmaier and Kirfel' : 'electron form factors of Lobato and Van Dyck (neutral atoms, kinematical approximation)';
+    if (ff) {
+      out.push(`The element pairs were weighted with the Faber–Ziman weights of the ${fname} ${src}; the Q dependence of the weights was included exactly up to Q_max = ${num(q.qmax, 2)} Å⁻¹ with the method of Masson and Thomas ${cite('mt')}${q.term ? '' : ', and the weights were kept at their values at Q_max beyond it'}.`);
+    } else {
+      out.push(`The element pairs were weighted with the Faber–Ziman weights of the ${rad === 'xray' ? 'X-ray scattering factors at Q = 0 (f = Z)' : `electron form factors at Q = 0 of Lobato and Van Dyck ${src}`}, independent of Q.`);
+    }
+  }
+  // widths
+  if (!broad) {
+    out.push(`The function is given as the unbroadened histogram, i.e. averaged over bins of ${num(pdf.dr)} Å.`);
+  } else {
+    if (w.adp) {
+      const a = st.adp;
+      out.push(`Every atom pair contributed a Gaussian peak whose variance was calculated from the atomic displacement parameters of the CIF ${cite('trueblood')} as the mean-square displacement of both atoms along the interatomic vector u, σ² = uᵀ(U_i + U_j)u, i.e. for uncorrelated motion ${cite('jeong03')}${a.none ? `; atoms without displacement parameters (${a.missing.join(', ')}${a.n_missing_labels > a.missing.length ? ', …' : ''}) were assigned U_iso = σ₀²/2 with σ₀ = ${num(S.sigma)} Å` : ''}.`);
+    } else {
+      out.push(`Every atom pair contributed a Gaussian peak with a standard deviation of σ = ${num(S.sigma)} Å.`);
+    }
+    if (w.bc) {
+      const rho = w.bc.map((v) => num(v, 3));
+      out.push(`The correlated motion of bonded atoms was taken into account by multiplying the variance of the pairs one, two and three bonds apart by (1 − ρ_n), with ρ₁ = ${rho[0]}, ρ₂ = ${rho[1]} and ρ₃ = ${rho[2]} ${cite('jeong03')}; atoms were considered bonded when closer than the sum of their covalent radii ${cite('cordero')} plus 0.45 Å (without metal–metal bonds in structures with nonmetals), and the number of bonds between two atoms is that of the shortest path through the bond network.`);
+    }
+    if (w.d1 || w.d2 || w.qb) {
+      const terms = [w.d1 && `δ₁ = ${num(w.d1)} Å`, w.d2 && `δ₂ = ${num(w.d2)} Å²`, w.qb && `Q_broad = ${num(w.qb)} Å⁻¹`].filter(Boolean);
+      const zero = zeroWidthRadius() > 0 && deltaNote(e) ? `; where this factor would make the width zero (pairs closer than ${num(zeroWidthRadius(), 2)} Å), the width was set to ${SIGMA_MIN} Å` : '';
+      out.push(`The variances were multiplied by the r-dependent factor 1 − δ₁/r − δ₂/r² + Q_broad²r² ${cite('jeong99', 'farrow')}, with ${terms.join(', ')}${zero}.`);
+    }
+    if (!totalOnly && q && q.term) out.push(`Termination ripples were included by ending the Fourier transform at Q_max = ${num(q.qmax, 2)} Å⁻¹.`);
+    out.push(`The broadened function was evaluated on a grid of ${OUT_STEP} Å up to r = ${num(pdf.r_max)} Å${cv.unit ? ` (unit: ${unitOf(cv, rad)})` : ''}.`);
+  }
+  const refText = refs.map((k, i) => `[${i + 1}] ${k === 'xpdfsim'
+    ? `${cit.authors} ${cit.title} v${version}. ${cit.publisher}. https://doi.org/${cit.doi}`
+    : REFS[k]}`);
+  // the equivalent command line
+  // the examples are the COD files <number>.cif; names with spaces etc. in quotes
+  const file = e.source ? `${e.source.cod}.cif` : e.file, quoted = /^[\w.+\-\/]+$/.test(file) ? file : `"${file.replace(/(["\\$`])/g, '\\$1')}"`;
+  const args = [quoted, '-p', cv.file, rad !== 'xray' && `--radiation ${rad}`, `-r ${num(pdf.r_max)}`, num(pdf.dr) !== '0.01' && `-b ${num(pdf.dr)}`,
+    S.showHist ? '--histogram' : `-s ${num(S.sigma)}`, broad && w.adp && '--broadening adp', broad && w.bc && `--bond-corr ${bcText(w.bc.map((v) => +num(v, 3))).split('-').join(' ')}`,
+    broad && w.d1 && `--delta1 ${num(w.d1)}`, broad && w.d2 && `--delta2 ${num(w.d2)}`, broad && w.qb && `--qbroad ${num(w.qb)}`,
+    broad && !totalOnly && rad !== 'neutron' && !(q && q.ff) && '--form-factors constant', q && S.term && '--termination', q && `--qmax ${num(S.qmax, 2)}`,
+    rad === 'neutron' && hasHydrogen(e) && e.deut !== D_NATURAL && `--deuteration ${num(e.deut, 3)}`].filter(Boolean);
+  const blockNote = e.block > 0 ? ' (it reads the first data block of the file; this structure is another one)' : '';
+  return [
+    `Methods text generated by xPDFsim v${version} on ${new Date().toISOString().slice(0, 10)}. Check it and adapt it to your paper before use.`,
+    '',
+    // the citations go behind the punctuation that follows them: 'Kirfel [4];' → 'Kirfel;[4]' ('et al. [2].' → 'et al.[2]')
+    out.join(' ').replace(/(\.?) (\[\d+(?:, \d+)*\])([.,;:])/g, (m, dot, ref, p) => (dot && p === '.' ? `.${ref}` : `${dot}${p}${ref}`)),
+    '',
+    'References',
+    ...refText,
+    '',
+    `The same calculation with the command line tool${blockNote}:`,
+    `xPDFsim ${args.join(' ')}`,
+    '',
+  ].join('\n');
+}
+$('methods').onclick = () => {
+  if (!current || !S.active) return;
+  download(new Blob([methodsText()], { type: 'text/plain;charset=utf-8' }), `${baseName()}_${fileKey()}_methods.txt`);
+};
 function download(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
@@ -1243,6 +1672,8 @@ $('savePng').onclick = () => {
 // dominant distances stand out
 const HL_COLORS = ['#F0E442', '#56B4E9', '#E69F00', '#009E73', '#CC79A7', '#0072B2', '#D55E00', '#BBBBBB'];
 const MAX_HIGHLIGHTS = HL_COLORS.length;
+// at most this many distances are shown when none reaches the minimum share (dominantDistances)
+const FALLBACK_MAX = 4;
 const HL_MUTE_TO = '#5b6170', HL_MAX_MUTE = 0.6;
 // a single distance or the range of a group
 const distanceText = (t) => (t.dMax - t.dMin < 5e-4 ? t.dMin.toFixed(3) : `${t.dMin.toFixed(3)}–${t.dMax.toFixed(3)}`);
@@ -1275,10 +1706,10 @@ function erf(x) {
   const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
   return x >= 0 ? y : -y;
 }
-// fraction of the (broadened) contribution of a distance d that falls into [a, b]
-function fractionIn(d, a, b) {
+// fraction of the (broadened, width s) contribution of a distance d that falls into [a, b]
+function fractionIn(d, a, b, s = S.sigma) {
   if (S.showHist) return d >= a && d < b ? 1 : 0;
-  const z = Math.SQRT2 * S.sigma;
+  const z = Math.SQRT2 * s;
   return 0.5 * (erf((b - d) / z) - erf((a - d) / z));
 }
 // The distance types in [a, b] whose share of the area under R(r) there reaches the threshold.
@@ -1290,24 +1721,42 @@ function dominantDistances(a, b) {
   // total area under R(r) in the region, from the histograms
   // neutron partials can be negative (negative scattering lengths): the shares then refer to
   // the area under |R(r)| summed over the pairs, and the sign of each contribution is shown
-  const pdf = e.pdf, neutron = S.rad === 'neutron';
+  const pdf = e.pdf, neutron = S.rad === 'neutron', electron = S.rad === 'electron';
   // the neutron weight of a type depends on b of H: w = wn0 + wn1·b_H + wn2·b_H²
   const rw = radiationWeights(e, S.rad);
-  if (rw.error || (neutron && !D.wn0)) return { types: [], others: 0 };
-  const W = neutron ? D.wn0.map((w0, k) => w0 + D.wn1[k] * rw.bH + D.wn2[k] * rw.bH * rw.bH) : D.w;
-  const norm = neutron ? 2 / (pdf.n_atoms * rw.meanB * rw.meanB) : D.norm;
-  const key = neutron ? `neutron/${e.deut}` : S.rad;
+  if (rw.error || (neutron && !D.wn0) || (electron && !D.we)) return { types: [], others: 0 };
+  // electrons: weights with f_e(0) instead of Z (distance_types)
+  const W = neutron ? D.wn0.map((w0, k) => w0 + D.wn1[k] * rw.bH + D.wn2[k] * rw.bH * rw.bH) : electron ? D.we : D.w;
+  const norm = neutron ? 2 / (pdf.n_atoms * rw.meanB * rw.meanB) : electron ? D.norm_e : D.norm;
+  // with form factors, every pair weight is scaled with the mean of h(Q) over [0, Q max]
+  const fq = S.showHist ? null : meanRatios(e, S.rad), fac = (l) => (fq ? fq[l] : 1);
+  const key = (neutron ? `neutron/${e.deut}` : S.rad) + (fq ? `/f${S.qmax}` : '');
   e.Rtot = e.Rtot || {};
   if (!e.Rtot[key]) {
     const sum = new Float64Array(pdf.n);
-    Object.entries(pdf.partials).forEach(([l, y]) => { const f = Math.abs(rw.scale(l)); y.forEach((v, k) => { sum[k] += v * f; }); });
+    Object.entries(pdf.partials).forEach(([l, y]) => { const f = Math.abs(rw.scale(l)) * fac(l); y.forEach((v, k) => { sum[k] += v * f; }); });
     e.Rtot[key] = sum;
   }
   const Rabs = e.Rtot[key];
-  const reach = S.showHist ? 0 : 6 * S.sigma;
+  // with a width per pair (widthMode), the cells and the types have their own widths
+  const wm = widthMode(e), adp = useAdp(e);
+  const reach = S.showHist ? 0 : wm ? 6 * Math.sqrt((mMax(e) + S.sigma * S.sigma) * Math.max(1, widthFactor(b + 6))) : 6 * S.sigma;
   let total = 0;
-  const k0 = Math.max(0, Math.floor((a - reach - pdf.r0) / pdf.dr)), k1 = Math.min(pdf.n - 1, Math.ceil((b + reach - pdf.r0) / pdf.dr));
-  for (let k = k0; k <= k1; k++) total += Rabs[k] * pdf.dr * fractionIn(pdf.r0 + k * pdf.dr, a, b);
+  if (wm) {
+    Object.entries(pairCells(e)).forEach(([l, c]) => {
+      const f = Math.abs(rw.scale(l)) * fac(l);
+      for (let q = 0; q < c.b.length; q++) {
+        const r = pdf.r0 + c.b[q] * pdf.dr;
+        if (r < a - reach || r > b + reach) continue;
+        total += Math.abs(c.w[q]) * f * pdf.dr * fractionIn(r, a, b, peakWidth(c.m[q], c.k[q], r, c.nb ? c.nb[q] : 0));
+      }
+    });
+  } else {
+    const k0 = Math.max(0, Math.floor((a - reach - pdf.r0) / pdf.dr)), k1 = Math.min(pdf.n - 1, Math.ceil((b + reach - pdf.r0) / pdf.dr));
+    for (let k = k0; k <= k1; k++) total += Rabs[k] * pdf.dr * fractionIn(pdf.r0 + k * pdf.dr, a, b);
+  }
+  const nb = (k) => (D.nb ? D.nb[k] : 0);
+  const typeWidth = (k) => (wm ? (adp ? peakWidth(D.m[k], D.k[k], D.d[k], nb(k)) : peakWidth(0, 2, D.d[k], nb(k))) : S.sigma);
   if (!(total > 0)) return { types: [], others: 0 };
   // types are sorted by d: start at the first one that can reach the region
   let k = 0, hi = D.d.length;
@@ -1316,7 +1765,7 @@ function dominantDistances(a, b) {
   for (; k < D.d.length && D.d[k] <= b + reach; k++) {
     const pair = [e.st.atoms[D.i[k]].el, e.st.atoms[D.j[k]].el].sort().join('-');
     if (S.hidden.has(pair)) continue;     // partials hidden in the plot are not highlighted
-    const share = norm * Math.abs(W[k]) * fractionIn(D.d[k], a, b) / total;
+    const share = norm * Math.abs(W[k]) * fac(pair) * fractionIn(D.d[k], a, b, typeWidth(k)) / total;
     if (share > 1e-5) cand.push({ k, pair: pair.replace('-', '–'), d: D.d[k], share, negative: W[k] < 0 });
   }
   // Chemically nearly identical distances form one group: the same element pair (and sign) at
@@ -1344,10 +1793,18 @@ function dominantDistances(a, b) {
       g.n += D.n[c.k];
     });
   });
-  const strong = groups.filter((g) => g.share >= S.hlMin).sort((p, q) => q.share - p.share);
+  groups.sort((p, q) => q.share - p.share);
+  let strong = groups.filter((g) => g.share >= S.hlMin), below = false;
+  // If no group reaches the minimum share (e.g. a broad peak of several distances that each hold a
+  // small part of it), the strongest ones are shown anyway, marked as below it: those with at least
+  // half the share of the strongest, at most FALLBACK_MAX, so that a click always shows something
+  if (!strong.length && groups.length) {
+    strong = groups.filter((g) => g.share >= groups[0].share / 2).slice(0, FALLBACK_MAX);
+    below = true;
+  }
   const types = strong.slice(0, MAX_HIGHLIGHTS)
     .map((g, rank) => ({ ...g, color: highlightColor(rank, g.share / strong[0].share) }));
-  return { types, others: Math.max(0, 1 - types.reduce((sum, t) => sum + t.share, 0)), more: strong.length - types.length };
+  return { types, below, others: Math.max(0, 1 - types.reduce((sum, t) => sum + t.share, 0)), more: below ? 0 : strong.length - types.length };
 }
 // (re)evaluates the highlighted region, e.g. after a click or a change of σ or the options
 async function updateHighlight() {
@@ -1437,7 +1894,7 @@ function highlightDistances(types, info) {
   // below the toolbar, which wraps to several lines in narrow windows
   $('hlLegend').style.top = `${$('toolbar').offsetTop + $('toolbar').offsetHeight + 6}px`;
   const pct = (v) => `${(100 * v).toFixed(1)} %`;
-  const head = `<div class="lock">${info.a.toFixed(2)}–${info.b.toFixed(2)} Å: share of the ${S.rad === 'neutron' ? `neutron |${nameHtml('R(r)')}|` : `X-ray ${nameHtml('R(r)')}`} area</div>`;
+  const head = `<div class="lock">${info.a.toFixed(2)}–${info.b.toFixed(2)} Å: share of the ${S.rad === 'neutron' ? `neutron |${nameHtml('R(r)')}|` : `${S.rad === 'electron' ? 'electron' : 'X-ray'} ${nameHtml('R(r)')}`} area</div>`;
   const foot = (info.others > 0.0005 ? `<div><i style="background:transparent"></i>other distances ${pct(info.others)}${info.more ? ` (${info.more} more above ${pct(S.hlMin)})` : ''}</div>` : '')
     + '<div><span>click the highlighted region or press Esc to remove</span></div>';
   if (!on) {
@@ -1488,6 +1945,7 @@ function highlightDistances(types, info) {
   [bondMesh, atomMesh].forEach((m) => { m.computeBoundingSphere(); hlGroup.add(m); });
   root.add(hlGroup);
   $('hlLegend').innerHTML = head
+    + (info.below ? `<div><span>no distance reaches ${pct(S.hlMin)} here; the strongest are shown</span></div>` : '')
     + types.map((t) => `<div><i style="background:${t.color}"></i>${esc(t.pair)} <b>${distanceText(t)} Å</b>
       ${pct(t.share)}${t.negative ? ' <span class="neg">negative</span>' : ''} <span>· ${t.n} pairs per cell${t.ks.length > 1 ? `, ${t.ks.length} distances` : ''}</span></div>`).join('')
     + (truncated ? `<div><span>only the first ${MAX_HIGHLIGHT_PAIRS} pairs are drawn</span></div>` : '') + foot;
@@ -1616,6 +2074,37 @@ function setEnabled(el, on) {
   const lab = el.closest('label');
   if (lab) lab.classList.toggle('off', [...lab.querySelectorAll('input, select, button')].every((c) => c.disabled));
 }
+// which atoms have displacement parameters (a warning if the CIF has none)
+function adpText(a) {
+  const parts = [a.aniso ? `${a.aniso} anisotropic` : '', a.iso ? `${a.iso} isotropic` : ''].filter(Boolean);
+  const missing = a.missing.map(esc).join(', ') + (a.n_missing_labels > a.missing.length ? ', …' : '');
+  return { parts, missing };
+}
+function renderAdpNote(e) {
+  const note = $('adpNote');
+  if (!e || S.showHist) { note.innerHTML = ''; return; }
+  const a = e.st.adp, { missing } = adpText(a);
+  if (S.bmode !== 'adp' || !a.none) { note.innerHTML = deltaNote(e); return; }
+  note.innerHTML = deltaNote(e) + (a.none === a.sites
+    ? '<div class="warn">The CIF contains no (valid) displacement parameters: every pair is broadened with the constant σ.</div>'
+    : `<div class="warn">${a.none} of ${a.sites} sites have no displacement parameters (${missing}): they count with U = σ²/2 = ${(S.sigma * S.sigma / 2).toFixed(4)} Å².</div>`);
+}
+// δ₁ and δ₂ are a series in 1/r: where 1 − δ₁/r − δ₂/r² reaches 0, the widths would be zero (pdf.zero_width_radius())
+function zeroWidthRadius() {
+  if (!S.d1 && !S.d2) return 0;
+  const hi = (S.d1 + Math.sqrt(S.d1 * S.d1 + 4 * S.d2)) / 2;
+  if (!S.qb) return hi;
+  for (let k = 20000; k > 0; k--) { const r = 1e-6 + (hi - 1e-6) * k / 20000; if (widthFactor(r) <= 0) return r; }
+  return 0;
+}
+function deltaNote(e) {
+  const r0 = zeroWidthRadius();
+  if (!r0 || !e || !e.pdf) return '';
+  let rMin = Infinity;
+  Object.values(pairCells(e)).forEach((c) => { for (let i = 0; i < c.b.length; i++) if (c.w[i]) rMin = Math.min(rMin, e.pdf.r0 + c.b[i] * e.pdf.dr); });
+  if (!(rMin < r0)) return '';
+  return `<div class="warn">With these δ₁ and δ₂, the widths of the pairs closer than ${r0.toFixed(2)} Å (the shortest: ${rMin.toFixed(2)} Å) would be zero; they get the smallest width ${SIGMA_MIN} Å. 1 − δ₁/r − δ₂/r² should stay well above 0 at the shortest distance.</div>`;
+}
 function updateControlStates() {
   const e = S.active, has = !!(e && current);
   // viewer
@@ -1623,14 +2112,35 @@ function updateControlStates() {
   setEnabled('showH', !!e && e.st.atoms.some((a) => a.el === 'H' || a.el === 'D'));
   document.querySelectorAll('[data-view]').forEach((b) => setEnabled(b, !!e));
   // plot
-  ['exportCsv', 'exportSvg', 'exportPng', 'modeZoom', 'modePan', 'rFrom', 'rTo'].forEach((id) => setEnabled(id, has));
+  ['exportCsv', 'exportSvg', 'exportPng', 'modeZoom', 'modePan', 'rFrom', 'rTo', 'methods'].forEach((id) => setEnabled(id, has));
   setEnabled('resetZoom', has && !!S.xr);
-  setEnabled('resetRange', has && !!S.xr);
   // options
   setEnabled('deut', hasHydrogen(e) && !e.pdf.neutron.error);
   $('deut').title = e && !hasHydrogen(e) ? 'The structure contains no hydrogen.' : '';
-  setEnabled('sigma', !S.showHist);
-  setEnabled('sigmaRange', !S.showHist);
+  // widths: the displacement parameters need some in the CIF; σ acts on the atoms without them
+  const adpAvail = hasAdp(e), adpOn = adpAvail && S.bmode === 'adp';
+  setEnabled('bAdp', !S.showHist && adpAvail);
+  setEnabled('bConst', !S.showHist && !!e);
+  $('bAdp').checked = adpOn;
+  $('bConst').checked = !adpOn;
+  $('bAdp').closest('label').title = e && !adpAvail ? 'The CIF contains no displacement parameters.' : '';
+  const sigmaUsed = !adpOn || e.st.adp.none > 0;
+  setEnabled('sigma', !S.showHist && sigmaUsed);
+  setEnabled('sigmaRange', !S.showHist && sigmaUsed);
+  ['delta1', 'delta2', 'qbroad'].forEach((id) => setEnabled(id, !S.showHist));
+  BOND_INPUTS.forEach((id) => setEnabled(id, !S.showHist && !!(e && e.pdf.cells)));
+  renderAdpNote(e);
+  // reciprocal space: nothing acts on the histogram or N(r); the form factors only on X-rays.
+  // A structure with elements without form factors uses the constant f = Z (shown as chosen).
+  const withF = S.rad !== 'neutron';         // X-rays and electrons have form factors
+  const ffError = e && withF && e.pdf[S.rad].error, inQ = !S.showHist && !CONV[S.conv].totalOnly, xray = withF;
+  setEnabled('formFactors', inQ && xray && !ffError);
+  setEnabled('constantF', inQ && xray);
+  $('formFactors').checked = S.ff && !ffError;
+  $('constantF').checked = !$('formFactors').checked;
+  $('formFactors').closest('label').title = ffError ? `${ffError} The constant f(0) is used.` : '';
+  setEnabled('termination', inQ);
+  setEnabled('qmax', inQ && (S.term || (xray && S.ff && !ffError)));
   const labels = e ? partialLabels() : [], totalOnly = !!CONV[S.conv].totalOnly;
   setEnabled('curvesAll', has && [...(totalOnly ? [] : labels), 'total'].some((l) => S.hidden.has(l)));
   setEnabled('curvesNone', has && !totalOnly && labels.some((l) => !S.hidden.has(l)));
@@ -1655,10 +2165,18 @@ const CLI_CONVENTIONS = { G_r: 'G', g_r: 'g', D_r: 'D', GK_r: 'GK', R_r: 'R', rh
     const st = pre.settings || {};
     if (st.r_max) $('rMax').value = st.r_max;
     if (st.dr) $('binWidth').value = st.dr;
+    if (st.q_max) $('qmax').value = st.q_max;
+    S.ff = st.form_factors !== false;
+    $('termination').checked = !!st.termination;
+    setQ();
     if (st.sigma) { $('sigma').value = st.sigma; setSigma(st.sigma); }
+    S.bmode = st.broadening === 'adp' ? 'adp' : 'constant';
+    $('delta1').value = st.delta1 || 0; $('delta2').value = st.delta2 || 0; $('qbroad').value = st.qbroad || 0;
+    BOND_INPUTS.forEach((id, n) => { $(id).value = (st.bond_corr || [])[n] || 0; });
+    setWidths();
     setLayer(!!st.histogram);
     if (CLI_CONVENTIONS[st.pdf_type]) S.conv = CLI_CONVENTIONS[st.pdf_type];
-    S.rad = st.radiation === 'neutron' ? 'neutron' : 'xray';
+    S.rad = ['neutron', 'electron'].includes(st.radiation) ? st.radiation : 'xray';
     const first = await loadText(pre.file, pre.text);
     if (st.deuteration != null) {
       S.entries.filter((x) => x.text === first.text).forEach((x) => { x.deut = st.deuteration; });
