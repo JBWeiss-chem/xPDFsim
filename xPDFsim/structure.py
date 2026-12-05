@@ -2,10 +2,12 @@
 
 import numpy as np
 
-from .elements import ATOMIC_NUMBERS
+from .elements import ATOMIC_NUMBERS, COVALENT_RADII, is_metal
 
 MAX_BINS_PER_AXIS = 64          # bins of the cell list along every lattice direction
 PAIRS_PER_CHUNK = 2_000_000     # candidate pairs compared at once (memory of the neighbor list)
+BOND_TOLERANCE = 0.45           # Angstrom added to the sum of covalent radii
+MIN_BOND = 0.6                  # shorter contacts are alternative (disordered) positions
 
 
 def cell_matrix(a, b, c, alpha, beta, gamma):
@@ -39,15 +41,21 @@ class Structure:
         labels (list): Site labels.
         name (string): Name of the structure.
         space_group (string): Space-group symbol (for display), or None.
+        adp (list): Optional, per site the Cartesian displacement tensor U (3x3, Å^2),
+        NaN where the CIF gives none.
+        adp_kind (list): Optional, per site "aniso", "iso" or None (no displacement parameters).
     """
 
-    def __init__(self, lattice, frac, species, labels=None, name="", space_group=None):
+    def __init__(self, lattice, frac, species, labels=None, name="", space_group=None, adp=None, adp_kind=None):
         self.lattice = np.asarray(lattice, float)
         self.frac = np.asarray(frac, float).reshape(-1, 3) % 1.0
         self.species = [dict(sp) for sp in species]
         self.labels = list(labels) if labels is not None else [max(sp, key=sp.get) for sp in self.species]
         self.name = name
         self.space_group = space_group
+        n = len(self.species)
+        self.adp = np.asarray(adp, float).reshape(n, 3, 3) if adp is not None else np.full((n, 3, 3), np.nan)
+        self.adp_kind = list(adp_kind) if adp_kind is not None else [None] * n
 
     def __len__(self):
         return len(self.species)
@@ -83,6 +91,31 @@ class Structure:
             for el, occ in sp.items():
                 amounts[el] = amounts.get(el, 0.0) + occ
         return amounts
+
+    @property
+    def has_adp(self):
+        """Per site, True if it has displacement parameters."""
+        return ~np.isnan(self.adp[:, 0, 0])
+
+    def bonds(self):
+        """Bonds between the sites, as drawn in the viewer: closer than the sum of the
+        covalent radii of their majority elements + BOND_TOLERANCE, and longer than MIN_BOND
+        (shorter contacts are alternative positions of disordered sites). Covalent radii
+        overestimate the contact distances of large cations, so in structures with nonmetals,
+        metal-metal contacts (e.g. Na-Na in NaF) are not bonds; pure metals and alloys keep them.
+
+        Returns:
+            numpy arrays: Centre sites, bonded sites and their cell offsets; every bond
+            appears in both directions.
+        """
+        majority = [max(sp, key=sp.get) for sp in self.species]
+        radii = np.array([COVALENT_RADII.get(el, 1.5) for el in majority])
+        metal = np.array([is_metal(el) for el in majority])
+        centers, neighbors, offsets, distances = self.neighbor_list(2 * radii.max() + BOND_TOLERANCE)
+        bonded = (distances < radii[centers] + radii[neighbors] + BOND_TOLERANCE) & (distances > MIN_BOND)
+        if not metal.all():
+            bonded &= ~(metal[centers] & metal[neighbors])
+        return centers[bonded], neighbors[bonded], offsets[bonded]
 
     def num_atoms(self):
         """Number of atoms in the cell (sum of all occupancies)."""

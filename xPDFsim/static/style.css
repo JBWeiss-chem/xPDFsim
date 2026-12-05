@@ -15,6 +15,7 @@ header { display: flex; justify-content: space-between; align-items: center; pad
 .brand { font-weight: 700; font-size: 16px; }
 /* static build: loading state of the Python runtime (local.js) */
 #pyStatus { padding: 6px 14px; background: #fff7e0; border-bottom: 1px solid #ecd9a0; color: #5c4400; }
+.brand small { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
 .brand span { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 8px; }
 .hdr-actions { display: flex; gap: 8px; align-items: center; }
 .hdr-actions .btn { white-space: nowrap; }
@@ -204,3 +205,19 @@ i.info:hover, i.info:focus { background: #4a5263; color: #fff; border-color: #4a
   line-height: 1.45; padding: 7px 10px; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.25); pointer-events: none; }
 #infotip > div + div { margin-top: 4px; }
 #infotip b.tick { color: #ffd166; }
+
+/* collapsible groups of the PDF options */
+details.sub { border-top: 1px solid #e3e8ef; }
+details.sub:first-of-type { border-top: none; }
+details.sub > summary { list-style: none; cursor: pointer; }
+details.sub > summary::-webkit-details-marker { display: none; }
+details.sub > summary h3 { margin: 10px 0; }
+details.sub > summary h3::before { content: "▸"; display: inline-block; width: 10px; color: #8a94a3; transition: transform 0.15s; }
+details.sub[open] > summary h3::before { transform: rotate(90deg); }
+details.sub[open] > summary h3 { margin-bottom: 6px; }
+details.sub[open] { padding-bottom: 8px; }
+.rrange { display: inline-flex; align-items: center; gap: 4px; font-weight: normal; font-size: 12px; }
+.rrange input { width: 58px; }
+/* the three correlations and δ₁, δ₂ side by side in the narrow column */
+#bc1, #bc2, #bc3 { width: 48px; }
+#delta1, #delta2 { width: 52px; }

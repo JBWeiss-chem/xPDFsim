@@ -15,18 +15,22 @@ import shutil
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+from .version import stamp_version, version
+
 PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/"
 
 
 def package_zip():
-    """The package's Python modules as zip bytes (reproducible: fixed timestamps)."""
+    """The package's Python modules as zip bytes (reproducible: fixed timestamps), with the
+    version of the package in _build_info.py (Pyodide has no metadata of the package)."""
     buf = io.BytesIO()
+    entry = lambda name: zipfile.ZipInfo(f"xPDFsim/{name}", date_time=(1980, 1, 1, 0, 0, 0))
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(os.listdir(HERE)):
-            if name.endswith(".py"):
+            if name.endswith(".py") and name != "_build_info.py":
                 with open(os.path.join(HERE, name), "rb") as fh:
-                    z.writestr(zipfile.ZipInfo(f"xPDFsim/{name}", date_time=(1980, 1, 1, 0, 0, 0)),
-                               fh.read(), compress_type=zipfile.ZIP_DEFLATED)
+                    z.writestr(entry(name), fh.read(), compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr(entry("_build_info.py"), f"VERSION = {version()!r}\n", compress_type=zipfile.ZIP_DEFLATED)
     return buf.getvalue()
 
 
@@ -54,6 +58,7 @@ def build(out, pyodide_url=PYODIDE_URL):
                       f'data-pyodide="{pyodide_url}" data-package="{zname}">', html, count=1)
     if n != 1:
         raise RuntimeError("no <html> tag in static/index.html")
+    html = stamp_version(html)
     with open(page, "w", encoding="utf-8") as fh:
         fh.write(html)
     # GitHub Pages: serve the files as they are (no Jekyll processing)

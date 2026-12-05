@@ -281,6 +281,60 @@ def _space_group(items):
     return None
 
 
+_ANISO = ("11", "22", "33", "12", "13", "23")
+_UIJ_INDEX = {"11": (0, 0), "22": (1, 1), "33": (2, 2), "12": (0, 1), "13": (0, 2), "23": (1, 2)}
+
+
+def _optional_num(s):
+    try:
+        return _num(s)
+    except (ValueError, TypeError):
+        return None
+
+
+def _anisotropic_adps(loops, L):
+    """Anisotropic displacement parameters of the atoms (label -> Cartesian U, 3x3, Å^2).
+
+    The CIF gives U^ij (or B^ij = 8 pi^2 U^ij, or the dimensionless beta^ij =
+    2 pi^2 a*_i a*_j U^ij) referred to the reciprocal basis; in Cartesian
+    coordinates, U = A N U^ij N A^T, with the lattice vectors A as columns and
+    N = diag(a*, b*, c*) (Grosse-Kunstleve & Adams, J. Appl. Cryst. 35, 477 (2002)).
+    Tensors that are not positive definite (e.g. columns in the wrong order) are left
+    out; their labels are returned as the second value.
+    """
+    A = L.T
+    lengths = np.linalg.norm(np.linalg.inv(L), axis=0)      # a*, b*, c* (columns of L^-1)
+    N = np.diag(lengths)
+    out, invalid = {}, []
+    for tags, rows in loops:
+        if "_atom_site_aniso_label" not in tags:
+            continue
+        c_label = tags.index("_atom_site_aniso_label")
+        for kind, scale in (("u", None), ("b", 8 * np.pi**2), ("beta", "beta")):
+            cols = [f"_atom_site_aniso_{kind}_{ij}" for ij in _ANISO]
+            if not all(c in tags for c in cols):
+                continue
+            idx = [tags.index(c) for c in cols]
+            for r in rows:
+                values = [_optional_num(r[k]) for k in idx]
+                if any(v is None for v in values):
+                    continue
+                U = np.zeros((3, 3))
+                for ij, v in zip(_ANISO, values):
+                    a, b = _UIJ_INDEX[ij]
+                    if scale == "beta":
+                        v = v / (2 * np.pi**2 * lengths[a] * lengths[b])
+                    elif scale:
+                        v = v / scale
+                    U[a, b] = U[b, a] = v
+                U = A @ N @ U @ N @ A.T
+                if np.linalg.eigvalsh(U).min() <= 0:
+                    invalid.append(r[c_label])
+                    continue
+                out.setdefault(r[c_label], U)
+    return out, invalid
+
+
 def _read_block(name, items, loops):
     """One structure from a data block with atom sites (see read_structures)."""
     try:
@@ -296,11 +350,19 @@ def _read_block(name, items, loops):
     c_label, c_type = col("_atom_site_label"), col("_atom_site_type_symbol")
     c_xyz = [col(f"_atom_site_fract_{k}") for k in "xyz"]
     c_occ, c_calc = col("_atom_site_occupancy"), col("_atom_site_calc_flag")
+    c_uiso, c_biso = col("_atom_site_u_iso_or_equiv"), col("_atom_site_b_iso_or_equiv")
+    aniso, invalid = _anisotropic_adps(loops, L)
+    if invalid:
+        warnings.append(f"The anisotropic displacement parameters of {', '.join(invalid[:6])}"
+                        f"{' and others' if len(invalid) > 6 else ''} are not positive definite (are the "
+                        "U_ij columns in the order of their tags?); they are not used.")
+    # Cartesian rotation of every symmetry operation, for the anisotropic U of the copies
+    rotations = [L.T @ R @ np.linalg.inv(L.T) for R, _ in ops]
 
     # asymmetric unit; every atom is expanded by symmetry, its copies on special positions are
     # merged; atoms of different labels on the same position form one site whose occupancies
     # are the sums per element (substitutional disorder, split sites)
-    sites = []                  # [frac, {element: occupancy}, label]
+    sites = []                  # [frac, {element: occupancy}, label, [(occupancy, U, kind)]]
     # sites are found by their bin in a grid whose bins are at least MERGE_TOL thick, so a
     # close site lies in the same or a neighbouring bin (periodic)
     spacing = 1 / np.linalg.norm(np.linalg.inv(L).T, axis=1)
@@ -327,6 +389,14 @@ def _read_block(name, items, loops):
             except ValueError:
                 pass
         el = _element(r[c_type] if c_type is not None else None, label)
+        # displacement parameters: anisotropic if given, else U_iso (or B_iso / 8 pi^2)
+        U0, kind = aniso.get(label), "aniso"
+        if U0 is None:
+            u = _optional_num(r[c_uiso]) if c_uiso is not None else None
+            if u is None and c_biso is not None:
+                b = _optional_num(r[c_biso])
+                u = b / (8 * np.pi**2) if b is not None else None
+            U0, kind = (np.eye(3) * u, "iso") if u is not None and u >= 0 else (None, None)
         images = np.array([(R @ frac + t) % 1.0 for R, t in ops])
         diff = images[:, np.newaxis, :] - images[np.newaxis, :, :]
         close = np.linalg.norm((diff - np.round(diff)) @ L, axis=2) < MERGE_TOL
@@ -334,7 +404,9 @@ def _read_block(name, items, loops):
         for k in range(len(images)):
             if not close[k, unique].any():
                 unique.append(k)
-        for f in images[unique]:
+        for k in unique:
+            f = images[k]
+            adp = (occ, rotations[k] @ U0 @ rotations[k].T, kind) if U0 is not None else (occ, None, None)
             key, candidates = nearby(f)
             if candidates:
                 d = np.array([sites[k][0] for k in candidates]) - f
@@ -343,9 +415,10 @@ def _read_block(name, items, loops):
                 if dist[best] < MERGE_TOL:
                     site = sites[candidates[best]]
                     site[1][el] = site[1].get(el, 0.0) + occ
+                    site[3].append(adp)
                     continue
             by_bin.setdefault(key, []).append(len(sites))
-            sites.append([f, {el: occ}, label])
+            sites.append([f, {el: occ}, label, [adp]])
     if not sites:
         raise ValueError("no atom sites")
 
@@ -359,8 +432,19 @@ def _read_block(name, items, loops):
     if n_scaled:
         warnings.append(f"{n_scaled} sites with a total occupancy above 1 were scaled to 1.")
 
+    # U of a site: average over its atoms (several labels on one site) that have one, by occupancy
+    adps, kinds = [], []
+    for s in sites:
+        known = [(occ, U, kind) for occ, U, kind in s[3] if U is not None]
+        weight = sum(max(occ, 0.0) for occ, _, _ in known)
+        if known and weight > 0:
+            adps.append(sum(max(occ, 0.0) * U for occ, U, _ in known) / weight)
+            kinds.append("aniso" if any(kind == "aniso" for _, _, kind in known) else "iso")
+        else:
+            adps.append(np.full((3, 3), np.nan))
+            kinds.append(None)
     structure = Structure(L, [s[0] for s in sites], [s[1] for s in sites], [s[2] for s in sites],
-                          name=name, space_group=_space_group(items))
+                          name=name, space_group=_space_group(items), adp=adps, adp_kind=kinds)
 
     # compare with the formula given in the file (catches missing H atoms and the like)
     if items.get("_chemical_formula_sum", "?") not in ("?", "."):
