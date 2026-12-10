@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3
+
+### Fixed
+
+- Publishing to PyPI: the smoke test of the release workflow looked for the csv file names of 0.2.0
+  (`9015662_G_r.csv` instead of `9015662_G_r_Qmax25.csv`), so 0.2.1 and 0.2.2 were released on GitHub
+  but not on PyPI. 0.2.3 is the first version on PyPI with the changes of both; the package is the
+  same as 0.2.2.
+
 ## 0.2.2
 
 ### Changed (GUI)
