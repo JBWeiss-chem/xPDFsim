@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const $ = (id) => document.getElementById(id);
 // opened structures; every entry keeps its CIF text, structure and calculated histograms
 const S = {
-  entries: [], active: null, conv: 'G', rad: 'xray', sigma: 0.1, bmode: 'constant', d1: 0, d2: 0, qb: 0, bc: [0, 0, 0], showHist: false, ff: true, term: false, qmax: 25, hl: null, hlWidth: 0.1, hlMin: 0.1, hlRod: 0.2, hlDim: 0.38, hlGroup: 0.03, dragMode: 'zoom', seen: new Set(),
+  entries: [], active: null, conv: 'G', rad: 'xray', sigma: 0.1, bmode: 'constant', d1: 0, d2: 0, qb: 0, bc: [0, 0, 0], showHist: false, ff: true, term: false, qmax: 25, hl: null, hlWidth: 0.1, hlMin: 0.1, hlRod: 0.2, hlGlow: 1, hlCount: Infinity, hlDim: 0.38, hlGroup: 0.03, dragMode: 'zoom', seen: new Set(),
   hiddenBy: { xray: new Set(), neutron: new Set(), electron: new Set() },
   showRef: false, xr: null, sc: [1, 1, 1],
 };
@@ -962,6 +962,7 @@ function showReadout(px, py) {
   const w = ro.offsetWidth, h = ro.offsetHeight;
   let left = xp + 16;
   if (left + w > cb.width - 8) left = xp - w - 16;
+  left = Math.max(4, Math.min(left, cb.width - w - 4));
   const top = Math.min(Math.max(py - h / 2, 4), cb.height - h - 4) + (cb.top - box.top);
   ro.style.left = `${left}px`; ro.style.top = `${top}px`;
 }
@@ -1114,6 +1115,8 @@ $('hlClear').onclick = () => clearHighlight();
 function showHlLook() {
   $('hlRodVal').textContent = `${S.hlRod.toFixed(2)} Å`;
   $('hlDimVal').textContent = S.hlDim > 0 ? `${Math.round(S.hlDim * 100)} %` : 'hidden';
+  $('hlGlowVal').textContent = `${S.hlGlow.toFixed(2)}×`;
+  $('hlCountVal').textContent = Number.isFinite(S.hlCount) ? `${S.hlCount} pair${S.hlCount > 1 ? 's' : ''}` : 'all';
 }
 $('hlRod').oninput = () => {
   S.hlRod = +$('hlRod').value;
@@ -1121,7 +1124,31 @@ $('hlRod').oninput = () => {
   if (S.hl) { hlKey = ''; updateHighlight(); }
 };
 $('hlDim').oninput = () => { S.hlDim = +$('hlDim').value; showHlLook(); applyDim(); };
-showHlLook();
+// steps of the 'shown per distance' slider (pairs drawn per highlighted distance). Only the steps
+// below the largest number of pairs of the highlighted distances (hlMaxPairs) are used, so that every
+// position of the slider changes the picture; its right end is all of them.
+const HL_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000];
+let hlMaxPairs = 0;
+const hlSteps = () => (hlMaxPairs > 0 ? HL_COUNTS.filter((n) => n < hlMaxPairs) : HL_COUNTS);
+function syncCountSlider() {
+  const steps = hlSteps(), el = $('hlCount');
+  el.max = steps.length;
+  // the largest step not above the chosen number (the chosen number is always one of the steps)
+  el.value = Number.isFinite(S.hlCount) ? Math.max(0, steps.filter((n) => n <= S.hlCount).length - 1) : steps.length;
+  showHlLook();
+}
+// shared by the materials of the highlighted rods: below 1 darker, above 1 glowing in their own colour
+const hlGlowUniform = { value: 1 };
+// rod intensity: a factor on the brightness of the highlighted pairs, applied in the shader
+$('hlGlow').oninput = () => { S.hlGlow = +$('hlGlow').value; showHlLook(); hlGlowUniform.value = S.hlGlow; requestRender(); };
+// pairs drawn per highlighted distance: the slider steps through hlSteps(), its right end is all
+$('hlCount').oninput = () => {
+  const i = +$('hlCount').value, steps = hlSteps();
+  S.hlCount = i >= steps.length ? Infinity : steps[i];
+  showHlLook();
+  if (S.hl) { hlKey = ''; updateHighlight(); }
+};
+syncCountSlider();
 
 function renderCurveList() {
   const list = $('curveList');
@@ -1274,8 +1301,9 @@ function download(blob, name) {
 }
 $('exportCsv').onclick = () => {
   if (!current) return;
-  // the curves on screen: the broadened function or the histogram
-  const { x: xs, curves } = mainLayer(current);
+  // the curves on screen: the broadened function or the histogram, only those selected (not hidden)
+  const { x: xs } = mainLayer(current), curves = mainLayer(current).curves.filter(visible);
+  if (!curves.length) { alert('No curve is selected: tick at least one curve under Curves or in the plot legend.'); return; }
   const header = ['radii', ...curves.map((c) => c.label)].join(',');
   const lines = Array.from(xs, (x, i) => [+x.toFixed(6), ...curves.map((c) => +c.y[i].toPrecision(7))].join(','));
   download(new Blob([`${header}\n${lines.join('\n')}\n`], { type: 'text/csv' }), `${baseName()}_${fileKey()}.csv`);
@@ -1876,7 +1904,7 @@ function typePairs(e, k) {
 }
 // draws the pairs of the given distance types in all shown cells; info: region and remainder
 function highlightDistances(types, info) {
-  const key = S.active && info ? `${S.active.id}:${S.rad}:${types.map((t) => `${t.ks.join('+')}/${t.share.toFixed(4)}`).join(',')}:${info.a}:${info.b}` : '';
+  const key = S.active && info ? `${S.active.id}:${S.rad}:${S.hlCount}:${types.map((t) => `${t.ks.join('+')}/${t.share.toFixed(4)}`).join(',')}:${info.a}:${info.b}` : '';
   if (key === hlKey) return;
   hlKey = key;
   if (hlGroup) {
@@ -1908,23 +1936,50 @@ function highlightDistances(types, info) {
   // pairs of every type in every shown cell, starting from atoms inside the cells
   const bonds = [], ends = new Map();
   let truncated = false;
-  types.forEach((t) => {
-    t.count = 0;
+  // with a limit per distance (S.hlCount), the pairs nearest to the centre of the shown cells
+  const centre = imgVec(S.sc.map((n) => n / 2), L);
+  const toCentre = (p) => Math.hypot((p.a[0] + p.b[0]) / 2 - centre[0], (p.a[1] + p.b[1]) / 2 - centre[1], (p.a[2] + p.b[2]) / 2 - centre[2]);
+  const lists = types.map((t) => {
+    const list = [];
     for (const img of imgs) {
       for (const [i, j, n] of t.ks.flatMap((k) => typePairs(e, k))) {
-        if (bonds.length >= MAX_HIGHLIGHT_PAIRS) { truncated = true; return; }
         const nj = vadd(img, n);
-        const a = vadd(st.atoms[i].xyz, imgVec(img, L)), b = vadd(st.atoms[j].xyz, imgVec(nj, L));
-        bonds.push({ a, b, color: t.color });
-        ends.set(`${i}:${img}`, { s: i, x: a });
-        ends.set(`${j}:${nj}`, { s: j, x: b });
-        t.count++;
+        list.push({ i, j, img, nj, a: vadd(st.atoms[i].xyz, imgVec(img, L)), b: vadd(st.atoms[j].xyz, imgVec(nj, L)) });
       }
+    }
+    t.all = list.length;
+    return list;
+  });
+  // the slider covers the numbers of pairs of these distances; a limit that no longer limits
+  // anything (e.g. after clicking a peak with fewer pairs) becomes 'all'
+  hlMaxPairs = Math.max(...types.map((t) => t.all));
+  if (S.hlCount >= hlMaxPairs) S.hlCount = Infinity;
+  syncCountSlider();
+  types.forEach((t, ti) => {
+    let list = lists[ti];
+    if (list.length > S.hlCount) {
+      list.forEach((p) => { p.dc = toCentre(p); });
+      list = list.sort((p, q) => p.dc - q.dc).slice(0, S.hlCount);
+    }
+    t.count = 0;
+    for (const p of list) {
+      if (bonds.length >= MAX_HIGHLIGHT_PAIRS) { truncated = true; return; }
+      bonds.push({ a: p.a, b: p.b, color: t.color });
+      ends.set(`${p.i}:${p.img}`, { s: p.i, x: p.a });
+      ends.set(`${p.j}:${p.nj}`, { s: p.j, x: p.b });
+      t.count++;
     }
   });
   hlGroup = new THREE.Group();
   const glow = (mat, v) => { mat.emissive = new THREE.Color(0xffffff); mat.emissiveIntensity = v; return mat; };
-  const bondMesh = new THREE.InstancedMesh(cylGeo, glow(new THREE.MeshStandardMaterial({ roughness: 0.4 }), 0.12), Math.max(bonds.length, 1));
+  const rodMat = glow(new THREE.MeshStandardMaterial({ roughness: 0.4 }), 0.12);
+  rodMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uGlow = hlGlowUniform;
+    sh.fragmentShader = `uniform float uGlow;\n${sh.fragmentShader}`.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      diffuseColor.rgb *= min(uGlow, 1.0);
+      totalEmissiveRadiance = totalEmissiveRadiance * min(uGlow, 1.0) + vColor.rgb * 0.7 * max(uGlow - 1.0, 0.0);`);
+  };
+  const bondMesh = new THREE.InstancedMesh(cylGeo, rodMat, Math.max(bonds.length, 1));
   bonds.forEach((b, k) => {
     placeCylinder(_dummy, b.a, b.b, S.hlRod);
     _dummy.updateMatrix();
@@ -1947,7 +2002,7 @@ function highlightDistances(types, info) {
   $('hlLegend').innerHTML = head
     + (info.below ? `<div><span>no distance reaches ${pct(S.hlMin)} here; the strongest are shown</span></div>` : '')
     + types.map((t) => `<div><i style="background:${t.color}"></i>${esc(t.pair)} <b>${distanceText(t)} Å</b>
-      ${pct(t.share)}${t.negative ? ' <span class="neg">negative</span>' : ''} <span>· ${t.n} pairs per cell${t.ks.length > 1 ? `, ${t.ks.length} distances` : ''}</span></div>`).join('')
+      ${pct(t.share)}${t.negative ? ' <span class="neg">negative</span>' : ''} <span>· ${t.n} pairs per cell${t.ks.length > 1 ? `, ${t.ks.length} distances` : ''}${t.count < t.all ? `; ${t.count} of ${t.all} drawn` : ''}</span></div>`).join('')
     + (truncated ? `<div><span>only the first ${MAX_HIGHLIGHT_PAIRS} pairs are drawn</span></div>` : '') + foot;
   updateViewOffset();
 }
@@ -1973,7 +2028,11 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   const a = S.active.st.atoms[hit.object.userData.items[hit.instanceId].s];
   tip.innerHTML = `<b>${esc(a.label)}</b> ${esc(a.species)}`;
   tip.hidden = false;
-  tip.style.left = `${ev.clientX - b.left + 14}px`; tip.style.top = `${ev.clientY - b.top + 10}px`;
+  // to the lower right of the cursor; flipped to the other side near the right and bottom edges
+  let tx = ev.clientX - b.left + 14, ty = ev.clientY - b.top + 10;
+  if (tx + tip.offsetWidth > b.width - 4) tx = ev.clientX - b.left - tip.offsetWidth - 10;
+  if (ty + tip.offsetHeight > b.height - 4) ty = ev.clientY - b.top - tip.offsetHeight - 10;
+  tip.style.left = `${Math.max(4, tx)}px`; tip.style.top = `${Math.max(4, ty)}px`;
 });
 renderer.domElement.addEventListener('pointerleave', () => { $('tooltip').hidden = true; });
 
@@ -2049,11 +2108,31 @@ window.addEventListener('drop', (ev) => {
   };
   const show = (el) => {
     render(el.dataset.tip); tip.hidden = false;
-    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
-    const x = Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2));
+    const W = window.innerWidth, H = window.innerHeight, m = 8;
+    const r = el.getBoundingClientRect();
+    // long texts (e.g. Convention) are taller than the space above or below the icon: widen the
+    // box step by step until it fits, at most to the width of the window
+    const room = Math.max(r.top, H - r.bottom) - 6 - m;
+    tip.style.maxWidth = '';
+    for (let mw = 320; tip.offsetHeight > room && mw < W - 2 * m; ) {
+      mw = Math.min(W - 2 * m, mw + 120);
+      tip.style.maxWidth = `${mw}px`;
+    }
+    if (tip.offsetHeight > room) {
+      // fits neither above nor below: beside the icon, on the wider side, over the full height
+      const left = r.left > W - r.right, side = (left ? r.left : W - r.right) - 6 - m;
+      tip.style.maxWidth = `${Math.max(320, side)}px`;
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      const x = left ? r.left - 6 - w : r.right + 6;
+      const y = Math.min(H - h - m, Math.max(m, r.top + r.height / 2 - h / 2));
+      tip.style.left = `${Math.max(m, Math.min(W - w - m, x))}px`; tip.style.top = `${Math.max(m, y)}px`;
+      return;
+    }
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    const x = Math.min(W - w - m, Math.max(m, r.left + r.width / 2 - w / 2));
     let y = r.bottom + 6;
-    if (y + h > window.innerHeight - 8) y = r.top - h - 6;
-    tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+    if (y + h > H - m) y = r.top - h - 6;
+    tip.style.left = `${Math.max(m, x)}px`; tip.style.top = `${Math.max(m, y)}px`;
   };
   document.querySelectorAll('i.info').forEach((el) => { el.tabIndex = 0; });
   document.addEventListener('mouseover', (e) => { const el = e.target.closest?.('i.info'); if (el) show(el); });

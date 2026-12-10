@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.2
+
+### Changed (GUI)
+
+- Highlighting: *shown per distance* (box 3) limits the number of pairs drawn of every highlighted
+  distance, those nearest to the centre of the shown cells first; at the far right (the default) all are
+  drawn. Its steps go up to the number of pairs of the highlighted distances, so every position changes
+  the picture, and the legend says how many of them are drawn.
+- Highlighting: *rod intensity* (box 3) sets the brightness of the highlighted pairs (1× as before;
+  above, they glow in their own colour; below, they get darker).
+- *CSV* exports only the curves that are ticked (under Curves or in the plot legend), not all of them.
+
+### Fixed
+
+- The info boxes (ⓘ) with long texts, e.g. Convention, reached outside the window in small windows; they
+  now get wider or open beside the icon. The readout of the plot and the atom label of the viewer stay
+  inside their panels as well.
+- The value of a slider in box 3 could wrap to the next line and change the slider's length.
+
 ## 0.2.1
 
 ### New
