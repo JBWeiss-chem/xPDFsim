@@ -97,7 +97,7 @@
         </span>
         <span class="rrange" title="r range shown">r <input type="number" id="rFrom" step="0.5" min="0"> – <input type="number" id="rTo" step="0.5" min="0"> Å</span>
         <button class="small" id="resetZoom" title="show the full r range">full range</button>
-        <button class="small" id="exportCsv" title="the curves shown (full r range) as a CSV file, in the format of the command line tool">CSV</button>
+        <button class="small" id="exportCsv" title="the selected (shown) curves, full r range, as a CSV file, in the format of the command line tool">CSV</button>
         <button class="small" id="exportSvg">SVG</button>
         <button class="small" id="exportPng">PNG</button>
       </h2>
@@ -203,7 +203,7 @@
       </details>
       <details class="sub" id="boxHighlighting">
       <summary>
-        <h3>Highlighting <i class="info" data-tip="Left-click the plot to highlight the atom–atom distances of the region around that r in the 3D viewer; the highlighting stays while you turn the structure. Click into the highlighted region or press Esc to remove it.&#10;Region: r ± the half-width below (for the histogram: the bins whose centres lie in it).&#10;Every distance is given with its share of the area under the X-ray or neutron weighted pair density R(r) in the region. R(r) is never negative, so the shares add up to 100 % in every convention. Chemically nearly identical distances are grouped: the same element pair at distances that differ by at most the group width from the shortest one of the group (0: no grouping); symmetry-equivalent pairs always count as one distance. Groups below the minimum share are not highlighted (at most 8 are); if none reaches it, e.g. in a broad peak of several distances, the strongest ones (at least half the share of the strongest, at most 4) are shown with a note. Rod thickness: radius of the highlighted pairs. Other atoms: opacity of the rest of the structure while distances are highlighted (far left: hidden). Colours are colour-blind safe; the stronger a distance, the brighter its colour. With neutrons, contributions of pairs with a negative product of scattering lengths are negative: the shares then refer to the area under |R(r)| of all pairs and such distances are marked 'negative'."></i>
+        <h3>Highlighting <i class="info" data-tip="Left-click the plot to highlight the atom–atom distances of the region around that r in the 3D viewer; the highlighting stays while you turn the structure. Click into the highlighted region or press Esc to remove it.&#10;Region: r ± the half-width below (for the histogram: the bins whose centres lie in it).&#10;Every distance is given with its share of the area under the X-ray or neutron weighted pair density R(r) in the region. R(r) is never negative, so the shares add up to 100 % in every convention. Chemically nearly identical distances are grouped: the same element pair at distances that differ by at most the group width from the shortest one of the group (0: no grouping); symmetry-equivalent pairs always count as one distance. Groups below the minimum share are not highlighted (at most 8 are); if none reaches it, e.g. in a broad peak of several distances, the strongest ones (at least half the share of the strongest, at most 4) are shown with a note. Rod thickness: radius of the highlighted pairs. Rod intensity: brightness of the highlighted pairs (1×, the default: the plain colours; above, they glow in their colour; below, they get darker). Shown per distance: how many pairs of every highlighted distance are drawn, those nearest to the centre of the shown cells first (far right: all of them). Other atoms: opacity of the rest of the structure while distances are highlighted (far left: hidden). Colours are colour-blind safe; the stronger a distance, the brighter its colour. With neutrons, contributions of pairs with a negative product of scattering lengths are negative: the shares then refer to the area under |R(r)| of all pairs and such distances are marked 'negative'."></i>
         <span class="sep"></span><button class="small" id="hlClear">clear</button></h3>
       </summary>
         <div class="settings">
@@ -215,6 +215,10 @@
           <span class="sv"><input type="number" id="hlMin" value="10" min="0" max="100" step="1"> <span>% of the <var>R</var>(<var>r</var>) area</span></span>
           <span class="sl">rod thickness</span>
           <span class="sv"><input type="range" id="hlRod" min="0.05" max="0.6" step="0.01" value="0.2"> <span id="hlRodVal" class="val"></span></span>
+          <span class="sl">rod intensity</span>
+          <span class="sv"><input type="range" id="hlGlow" min="0.2" max="2" step="0.05" value="1"> <span id="hlGlowVal" class="val"></span></span>
+          <span class="sl">shown per distance</span>
+          <span class="sv"><input type="range" id="hlCount" min="0" max="25" step="1" value="25"> <span id="hlCountVal" class="val"></span></span>
           <span class="sl">other atoms</span>
           <span class="sv"><input type="range" id="hlDim" min="0" max="1" step="0.02" value="0.38"> <span id="hlDimVal" class="val"></span></span>
         </div>

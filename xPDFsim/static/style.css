@@ -80,6 +80,10 @@ label.off input, label.off button { cursor: not-allowed; }
 .settings input[type=range] { flex: 1; min-width: 80px; }
 .settings.deut { margin: 6px 0 0; }
 .settings .val { min-width: 52px; font-variant-numeric: tabular-nums; color: var(--muted); }
+/* rows with a slider stay on one line; the value has a fixed width, so the slider keeps its length */
+.settings .sv:has(> input[type=range]) { flex-wrap: nowrap; }
+.settings .sv > input[type=range] + .val { white-space: nowrap; flex: none; }
+#hlCountVal { width: 10ch; }
 label.chk { display: flex; align-items: center; gap: 5px; margin: 5px 0; }
 /* exclusive choice: round buttons, filled when selected */
 .choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 8px 0 4px; padding: 6px 10px;
